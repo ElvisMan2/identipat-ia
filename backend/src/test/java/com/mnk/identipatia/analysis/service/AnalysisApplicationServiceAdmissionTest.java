@@ -29,6 +29,9 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
@@ -43,12 +46,14 @@ class AnalysisApplicationServiceAdmissionTest {
     @Mock AnalysisProperties analysisProperties;
     @Mock AnalysisProperties.Pdf pdfProperties;
     @Mock AnalysisProperties.Audio audioProperties;
+    @Mock AnalysisProperties.Image imageProperties;
     @Mock AiProperties aiProperties;
     @Mock ObjectProvider<GenerativeAiProvider> providers;
     @Mock GenerativeAiProvider provider;
     @Mock PreprocessingServiceClient preprocessingClient;
     @Mock AnalysisAdmissionService admissionService;
     @Mock AnalysisIdempotencyService idempotencyService;
+    @Mock ImagePreparationPort imagePreparationPort;
 
     private AnalysisApplicationService service;
     private AnalysisAccessContext admin;
@@ -57,6 +62,9 @@ class AnalysisApplicationServiceAdmissionTest {
     void setUp() {
         lenient().when(analysisProperties.pdf()).thenReturn(pdfProperties);
         lenient().when(analysisProperties.audio()).thenReturn(audioProperties);
+        lenient().when(analysisProperties.image()).thenReturn(imageProperties);
+        lenient().when(imageProperties.maxFileSizeBytes()).thenReturn(5_242_880L);
+        lenient().when(imageProperties.maxPixels()).thenReturn(20_000_000L);
         lenient().when(analysisProperties.textMinLength()).thenReturn(20);
         lenient().when(analysisProperties.textMaxLength()).thenReturn(20_000);
         lenient().when(pdfProperties.maxFileSizeBytes()).thenReturn(10_000L);
@@ -67,7 +75,7 @@ class AnalysisApplicationServiceAdmissionTest {
         service = new AnalysisApplicationService(
                 analysisRepository, resultRepository, termsAcceptanceService, analysisProperties,
                 aiProperties, providers, new ObjectMapper(), preprocessingClient, admissionService,
-                idempotencyService);
+                idempotencyService, imagePreparationPort);
         User user = new User();
         user.setUserId(42L);
         admin = AnalysisAccessContext.admin(user);
@@ -188,6 +196,125 @@ class AnalysisApplicationServiceAdmissionTest {
 
         verify(admissionService, never()).reserve(any(), any());
         verify(idempotencyService).release(claim);
+    }
+
+    @Test
+    void disabledImageRejectsBeforeClaimAndReservation() {
+        assertThatThrownBy(() -> service.createImage(admin, image(), null, UUID.randomUUID().toString()))
+                .isInstanceOf(ApiException.class)
+                .extracting("code").isEqualTo("IMAGE_ANALYSIS_UNAVAILABLE");
+        verify(idempotencyService, never()).claimOrReplay(any(), any(), any(), any());
+        verify(admissionService, never()).reserve(any(), any());
+    }
+
+    @Test
+    void enabledImageStillRequiresPreparationAndMultimodalProvider() {
+        when(imageProperties.enabled()).thenReturn(true);
+        assertThatThrownBy(() -> service.createImage(admin, image(), null, null))
+                .isInstanceOf(ApiException.class)
+                .extracting("code").isEqualTo("IMAGE_ANALYSIS_UNAVAILABLE");
+        verify(admissionService, never()).reserve(any(), any());
+    }
+
+    @Test
+    void fakePreparationValidatesOutputBeforeConfirmationAndReleasesClaim() {
+        enableImage();
+        var reservation = new AnalysisAdmissionService.Reservation(UUID.randomUUID(), true);
+        var claim = AnalysisIdempotencyService.Claim.claimed(UUID.randomUUID(), UUID.randomUUID());
+        when(idempotencyService.claimOrReplay(any(), any(), any(), any())).thenReturn(claim);
+        when(admissionService.reserve(admin, AnalysisInputType.IMAGE)).thenReturn(reservation);
+        when(imagePreparationPort.prepare(any(), any()))
+                .thenReturn(new ImagePreparationPort.PreparedImage(new byte[] {1, 2, 3},
+                        "image/png", 10, 10, "test-v1"));
+
+        assertThatThrownBy(() -> service.createImage(admin, image(), "  hola  ", "key"))
+                .isInstanceOf(ApiException.class)
+                .extracting("code").isEqualTo("INVALID_IMAGE");
+        verify(admissionService).release(reservation);
+        verify(idempotencyService).release(claim);
+        verify(admissionService, never()).confirm(any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void imageValidationsRejectBeforeClaim() {
+        enableImage();
+        assertThatThrownBy(() -> service.createImage(admin, new MockMultipartFile(
+                "file", "private.jpg", "image/png", new byte[] {(byte) 0xff, (byte) 0xd8, (byte) 0xff}),
+                null, null)).isInstanceOf(ApiException.class)
+                .extracting("code").isEqualTo("INVALID_IMAGE");
+        assertThatThrownBy(() -> service.createImage(admin, image(), "x".repeat(20_001), null))
+                .isInstanceOf(ApiException.class)
+                .extracting("code").isEqualTo("INVALID_IMAGE_DESCRIPTION");
+        verify(idempotencyService, never()).claimOrReplay(any(), any(), any(), any());
+    }
+
+    @Test
+    void fakeDecoderErrorMapsToControlledInvalidImageAndReleasesReservation() {
+        enableImage();
+        var reservation = new AnalysisAdmissionService.Reservation(UUID.randomUUID(), true);
+        when(admissionService.reserve(admin, AnalysisInputType.IMAGE)).thenReturn(reservation);
+        when(imagePreparationPort.prepare(any(), any())).thenThrow(
+                new ImagePreparationException(ImagePreparationException.Reason.INVALID_IMAGE));
+
+        assertThatThrownBy(() -> service.createImage(admin, image(), null, null))
+                .isInstanceOf(ApiException.class)
+                .extracting("code").isEqualTo("INVALID_IMAGE");
+        verify(admissionService).release(reservation);
+    }
+
+    @Test
+    void preparedImageOverLimitIsRejectedBeforePersistence() {
+        enableImage();
+        byte[] expanded = new byte[5_242_881];
+        when(imagePreparationPort.prepare(any(), any())).thenReturn(
+                new ImagePreparationPort.PreparedImage(expanded, "image/png", 10, 10, "fake-v1"));
+        assertThatThrownBy(() -> service.createImage(admin, image(), null, null))
+                .isInstanceOf(ApiException.class)
+                .extracting("code").isEqualTo("IMAGE_TOO_LARGE");
+        verify(admissionService, never()).confirm(any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void originalImageOverLimitIsRejectedBeforeClaim() {
+        enableImage();
+        byte[] oversized = new byte[5_242_881];
+        assertThatThrownBy(() -> service.createImage(admin,
+                new MockMultipartFile("file", "private.png", "image/png", oversized), null, null))
+                .isInstanceOf(ApiException.class)
+                .extracting("code").isEqualTo("IMAGE_TOO_LARGE");
+        verify(idempotencyService, never()).claimOrReplay(any(), any(), any(), any());
+    }
+
+    @Test
+    void imageConfirmationFailureReleasesClaimAndReservation() throws Exception {
+        enableImage();
+        var reservation = new AnalysisAdmissionService.Reservation(UUID.randomUUID(), true);
+        var claim = AnalysisIdempotencyService.Claim.claimed(UUID.randomUUID(), UUID.randomUUID());
+        when(idempotencyService.claimOrReplay(any(), any(), any(), any())).thenReturn(claim);
+        when(admissionService.reserve(admin, AnalysisInputType.IMAGE)).thenReturn(reservation);
+        when(imagePreparationPort.prepare(any(), eq("image/png"))).thenReturn(
+                new ImagePreparationPort.PreparedImage(image().getBytes(), "image/png", 10, 10, "fake-v1"));
+        when(admissionService.confirm(eq(reservation), eq(claim), eq(admin), eq(AnalysisInputType.IMAGE),
+                nullable(String.class), nullable(String.class), any(), isNull(), isNull(), any()))
+                .thenThrow(new IllegalStateException("synthetic confirmation failure"));
+
+        assertThatThrownBy(() -> service.createImage(admin, image(), "contexto", "key"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("confirmation failure");
+        verify(admissionService).release(reservation);
+        verify(idempotencyService).release(claim);
+    }
+
+    private void enableImage() {
+        lenient().when(imageProperties.enabled()).thenReturn(true);
+        lenient().when(imagePreparationPort.available()).thenReturn(true);
+        lenient().when(provider.supportsAttachment("image/jpeg")).thenReturn(true);
+        lenient().when(provider.supportsAttachment("image/png")).thenReturn(true);
+    }
+
+    private static MockMultipartFile image() {
+        return new MockMultipartFile("file", "private.png", "image/png",
+                new byte[] {(byte) 0x89, 'P', 'N', 'G', 13, 10, 26, 10, 1});
     }
 
     private static ApiException capacity() {

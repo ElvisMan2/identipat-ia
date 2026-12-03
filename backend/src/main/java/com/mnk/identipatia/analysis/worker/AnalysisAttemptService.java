@@ -23,11 +23,13 @@ import com.mnk.identipatia.analysis.model.AnalysisFailureCode;
 import com.mnk.identipatia.analysis.model.AnalysisInput;
 import com.mnk.identipatia.analysis.model.AnalysisInputType;
 import com.mnk.identipatia.analysis.model.AnalysisPdfDocument;
+import com.mnk.identipatia.analysis.model.AnalysisImageDocument;
 import com.mnk.identipatia.analysis.model.AnalysisStatus;
 import com.mnk.identipatia.analysis.model.StoredAnalysisResult;
 import com.mnk.identipatia.analysis.repository.AiInvocationRepository;
 import com.mnk.identipatia.analysis.repository.AnalysisInputRepository;
 import com.mnk.identipatia.analysis.repository.AnalysisPdfDocumentRepository;
+import com.mnk.identipatia.analysis.repository.AnalysisImageDocumentRepository;
 import com.mnk.identipatia.analysis.repository.AnalysisRepository;
 import com.mnk.identipatia.analysis.repository.StoredAnalysisResultRepository;
 import com.mnk.identipatia.analysis.result.AnalysisResult;
@@ -58,6 +60,7 @@ public class AnalysisAttemptService {
     private final AnalysisRepository analysisRepository;
     private final AnalysisInputRepository inputRepository;
     private final AnalysisPdfDocumentRepository pdfDocumentRepository;
+    private final AnalysisImageDocumentRepository imageDocumentRepository;
     private final AiInvocationRepository invocationRepository;
     private final StoredAnalysisResultRepository resultRepository;
     private final PromptRenderer promptRenderer;
@@ -71,6 +74,7 @@ public class AnalysisAttemptService {
             AnalysisRepository analysisRepository,
             AnalysisInputRepository inputRepository,
             AnalysisPdfDocumentRepository pdfDocumentRepository,
+            AnalysisImageDocumentRepository imageDocumentRepository,
             AiInvocationRepository invocationRepository,
             StoredAnalysisResultRepository resultRepository,
             PromptRenderer promptRenderer,
@@ -82,6 +86,7 @@ public class AnalysisAttemptService {
         this.analysisRepository = analysisRepository;
         this.inputRepository = inputRepository;
         this.pdfDocumentRepository = pdfDocumentRepository;
+        this.imageDocumentRepository = imageDocumentRepository;
         this.invocationRepository = invocationRepository;
         this.resultRepository = resultRepository;
         this.promptRenderer = promptRenderer;
@@ -141,13 +146,23 @@ public class AnalysisAttemptService {
 
     private PreparedInput prepareInput(
             Analysis analysis, AnalysisInput input, GenerativeAiProvider provider, Instant now) {
-        if (analysis.getInputType() != AnalysisInputType.PDF) {
-            if (input.getProcessedText() == null) {
-                throw new IllegalStateException("Textual analysis input is missing");
-            }
-            return new PreparedInput(promptRenderer.render(TEXT_PROMPT,
-                    Map.of("USER_DESCRIPTION", input.getProcessedText())), List.of());
+        return switch (analysis.getInputType()) {
+            case TEXT, AUDIO -> prepareTextInput(input);
+            case PDF -> preparePdfInput(analysis, input, provider, now);
+            case IMAGE -> prepareImageInput(analysis, input, now);
+        };
+    }
+
+    private PreparedInput prepareTextInput(AnalysisInput input) {
+        if (input.getProcessedText() == null) {
+            throw new IllegalStateException("Textual analysis input is missing");
         }
+        return new PreparedInput(promptRenderer.render(TEXT_PROMPT,
+                Map.of("USER_DESCRIPTION", input.getProcessedText())), List.of());
+    }
+
+    private PreparedInput preparePdfInput(Analysis analysis, AnalysisInput input,
+            GenerativeAiProvider provider, Instant now) {
         if (!provider.supportsAttachment("application/pdf")) {
             failPreparation(analysis, AnalysisFailureCode.AI_INVALID_REQUEST,
                     "The active provider does not support PDF attachments", now);
@@ -162,6 +177,64 @@ public class AnalysisAttemptService {
         return new PreparedInput(
                 promptRenderer.render(PDF_PROMPT, Map.of()),
                 List.of(new AiAttachment(document.getMediaType(), document.getContent())));
+    }
+
+    private PreparedInput prepareImageInput(Analysis analysis, AnalysisInput input, Instant now) {
+        AnalysisImageDocument document = imageDocumentRepository.findById(analysis.getAnalysisId()).orElse(null);
+        if (document == null || !validImageDocument(document, input)) {
+            failPreparation(analysis, AnalysisFailureCode.IMAGE_DOCUMENT_UNAVAILABLE,
+                    "The durable image document is missing or failed its integrity check", now);
+            return null;
+        }
+        // Fase 1 has no versioned image prompt or multimodal provider path.
+        failPreparation(analysis, AnalysisFailureCode.AI_INVALID_REQUEST,
+                "Image analysis is not configured", now);
+        return null;
+    }
+
+    private boolean validImageDocument(AnalysisImageDocument document, AnalysisInput input) {
+        byte[] content = document.getContent();
+        if (content == null || content.length == 0
+                || !("image/jpeg".equals(document.getMediaType()) || "image/png".equals(document.getMediaType()))
+                || document.getSizeBytes() != content.length
+                || document.getSizeBytes() > properties.image().maxFileSizeBytes()
+                || document.getOriginalSizeBytes() <= 0
+                || document.getOriginalSizeBytes() > properties.image().maxFileSizeBytes()
+                || document.getSha256() == null || !document.getSha256().equals(sha256(content))
+                || document.getOriginalSha256() == null
+                || document.getNormalizationVersion() == null
+                || document.getWidth() <= 0 || document.getHeight() <= 0
+                || (long) document.getWidth() * document.getHeight() > properties.image().maxPixels()
+                || !validImageSignature(content, document.getMediaType())) {
+            return false;
+        }
+        JsonNode metadata = input.getSourceMetadata();
+        return metadata != null
+                && document.getMediaType().equals(metadata.path("mediaType").asText())
+                && document.getSizeBytes() == metadata.path("sizeBytes").asLong(-1)
+                && document.getSha256().equals(metadata.path("sha256").asText())
+                && document.getOriginalSizeBytes() == metadata.path("originalSizeBytes").asLong(-1)
+                && document.getOriginalSha256().equals(metadata.path("originalSha256").asText())
+                && document.getWidth() == metadata.path("width").asInt(-1)
+                && document.getHeight() == metadata.path("height").asInt(-1)
+                && document.getNormalizationVersion().equals(metadata.path("normalizationVersion").asText());
+    }
+
+    private static boolean validImageSignature(byte[] content, String mediaType) {
+        if ("image/jpeg".equals(mediaType)) {
+            return content.length >= 3 && (content[0] & 0xff) == 0xff
+                    && (content[1] & 0xff) == 0xd8 && (content[2] & 0xff) == 0xff;
+        }
+        byte[] signature = {(byte) 0x89, 'P', 'N', 'G', 13, 10, 26, 10};
+        if (content.length < signature.length) {
+            return false;
+        }
+        for (int index = 0; index < signature.length; index++) {
+            if (content[index] != signature[index]) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static boolean validPdfDocument(AnalysisPdfDocument document, AnalysisInput input) {

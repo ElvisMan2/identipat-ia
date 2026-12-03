@@ -53,6 +53,15 @@ public class AnalysisIdempotencyService {
                 bytes));
     }
 
+    public String fingerprintImage(String mediaType, byte[] originalBytes, String normalizedDescription) {
+        String description = TextNormalizer.normalize(normalizedDescription);
+        return digest(framed(
+                AnalysisInputType.IMAGE.name().getBytes(StandardCharsets.UTF_8),
+                mediaType.getBytes(StandardCharsets.UTF_8),
+                originalBytes,
+                (description == null ? "" : description).getBytes(StandardCharsets.UTF_8)));
+    }
+
     @Transactional
     public Claim claimOrReplay(
             AnalysisAccessContext access,

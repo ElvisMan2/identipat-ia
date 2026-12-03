@@ -101,6 +101,7 @@ public class OperationalAnalysisCsvExporter {
             case TEXT -> "Texto";
             case PDF -> "PDF";
             case AUDIO -> "Audio";
+            case IMAGE -> "Imagen";
         };
     }
 

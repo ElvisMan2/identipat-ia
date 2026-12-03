@@ -143,9 +143,26 @@ public class AnalysisAdmissionService {
             JsonNode sourceMetadata,
             UserTermsAcceptance acceptance,
             AnalysisCreationPersistenceService.PdfDocumentPayload pdfDocument) {
+        return confirm(reservation, idempotencyClaim, access, inputType, originalText,
+                processedText, sourceMetadata, acceptance, pdfDocument, null);
+    }
+
+    @Transactional
+    public AnalysisCreatedResponse confirm(
+            Reservation reservation,
+            AnalysisIdempotencyService.Claim idempotencyClaim,
+            AnalysisAccessContext access,
+            AnalysisInputType inputType,
+            String originalText,
+            String processedText,
+            JsonNode sourceMetadata,
+            UserTermsAcceptance acceptance,
+            AnalysisCreationPersistenceService.PdfDocumentPayload pdfDocument,
+            AnalysisCreationPersistenceService.ImageDocumentPayload imageDocument) {
         if (!reservation.enabled()) {
             AnalysisCreatedResponse created = creationService.create(
-                    access, inputType, originalText, processedText, sourceMetadata, acceptance, pdfDocument);
+                    access, inputType, originalText, processedText, sourceMetadata, acceptance,
+                    pdfDocument, imageDocument);
             idempotencyService.accept(idempotencyClaim, created.analysisId());
             return created;
         }
@@ -162,7 +179,8 @@ public class AnalysisAdmissionService {
         }
 
         AnalysisCreatedResponse created = creationService.create(
-                access, inputType, originalText, processedText, sourceMetadata, acceptance, pdfDocument);
+                access, inputType, originalText, processedText, sourceMetadata, acceptance,
+                pdfDocument, imageDocument);
         int changed = jdbc.update("""
                 UPDATE analysis_admissions
                 SET state = 'ACCEPTED', analysis_id = ?, accepted_at = ?
