@@ -1,5 +1,9 @@
 # Contrato backend de imágenes — Fase 1
 
+La implementación posterior de normalización y Gemini multimodal se documenta en
+[Fase 2](../development/image-multimodal-gemini.md). Este documento conserva el
+estado y las decisiones históricas de Fase 1.
+
 Referencia aprobada y versionable: `docs/development/image-analysis-phase-1-spec.md` (copia íntegra del documento aprobado).
 
 `POST /identipat-ia/analyses/image` recibe `multipart/form-data` con una parte `file` obligatoria y `description` opcional. Usa la misma resolución de acceso que texto/PDF/audio: STANDARD con sesión, CSRF y consentimiento; ADMIN con Bearer JWT. La respuesta aceptada usa `202`, `AnalysisCreatedResponse`, `Location` y `Retry-After`. `Idempotency-Key` conserva el contrato UUID v4 existente.

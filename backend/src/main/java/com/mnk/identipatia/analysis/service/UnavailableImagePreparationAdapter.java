@@ -2,9 +2,7 @@ package com.mnk.identipatia.analysis.service;
 
 import com.mnk.identipatia.exception.ApiException;
 import org.springframework.http.HttpStatus;
-import org.springframework.stereotype.Component;
 
-@Component
 public class UnavailableImagePreparationAdapter implements ImagePreparationPort {
     @Override
     public boolean available() {

@@ -38,6 +38,6 @@ class AnalysisAdmissionConfigurationTest {
     private static PreprocessingServiceProperties preprocessing(Duration audioTimeout) {
         return new PreprocessingServiceProperties(
                 URI.create("http://preprocessing.test"), Duration.ofSeconds(5),
-                Duration.ofSeconds(15), audioTimeout);
+                Duration.ofSeconds(15), audioTimeout, Duration.ofSeconds(30));
     }
 }

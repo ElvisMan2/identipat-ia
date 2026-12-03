@@ -131,6 +131,31 @@ class GeminiGenerativeAiProviderTest {
         });
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"image/jpeg", "image/png"})
+    void mapsNormalizedImageAfterInstructionsWithSchema(String mime) throws Exception {
+        byte[] normalized = {1, 2, 3, 4};
+        CapturingTransport transport = new CapturingTransport(successfulResponse(validSmokeOutput()));
+        GeminiGenerativeAiProvider provider = provider(transport);
+        GenerativeAiRequest original = smokeRequest(new GenerationOptions(120, null));
+        provider.generate(new GenerativeAiRequest(original.prompt(), original.output(),
+                original.options(), List.of(new AiAttachment(mime, normalized))));
+        assertThat(provider.supportsAttachment(mime)).isTrue();
+        assertThat(provider.supportsAttachment("image/gif")).isFalse();
+        assertThat(transport.contents).singleElement().satisfies(content -> {
+            assertThat(content.parts().orElseThrow()).hasSize(2);
+            assertThat(content.parts().orElseThrow().getFirst().text()).contains("user content");
+        });
+        JsonNode part = objectMapper.readTree(transport.contents.getFirst()
+                .parts().orElseThrow().get(1).toJson());
+        assertThat(part.path("inlineData").path("mimeType").asText()).isEqualTo(mime);
+        assertThat(part.path("inlineData").path("data").asText())
+                .isEqualTo(Base64.getEncoder().encodeToString(normalized));
+        assertThat((JsonNode) objectMapper.valueToTree(
+                transport.config.responseJsonSchema().orElseThrow()))
+                .isEqualTo(smokeSchema().jsonSchema());
+    }
+
     @Test
     void omitsNullGenerationOptionsAndAcceptsPartialMetadata() {
         CapturingTransport transport = new CapturingTransport(responseWithoutOptionalMetadata(validSmokeOutput()));

@@ -51,6 +51,7 @@ import java.util.UUID;
 public class AnalysisAttemptService {
     static final PromptReference TEXT_PROMPT = new PromptReference("intellectual-property-analysis", "0.5.1");
     static final PromptReference PDF_PROMPT = new PromptReference("intellectual-property-analysis", "0.5");
+    static final PromptReference IMAGE_PROMPT = new PromptReference("intellectual-property-image-analysis", "1.0");
     static final String SCHEMA_ID = "analysis-result";
     static final String SCHEMA_VERSION = "3.0";
     private static final String WORKER_LEASE_LOST = "WORKER_LEASE_LOST";
@@ -149,7 +150,7 @@ public class AnalysisAttemptService {
         return switch (analysis.getInputType()) {
             case TEXT, AUDIO -> prepareTextInput(input);
             case PDF -> preparePdfInput(analysis, input, provider, now);
-            case IMAGE -> prepareImageInput(analysis, input, now);
+            case IMAGE -> prepareImageInput(analysis, input, provider, now);
         };
     }
 
@@ -179,17 +180,26 @@ public class AnalysisAttemptService {
                 List.of(new AiAttachment(document.getMediaType(), document.getContent())));
     }
 
-    private PreparedInput prepareImageInput(Analysis analysis, AnalysisInput input, Instant now) {
+    private PreparedInput prepareImageInput(Analysis analysis, AnalysisInput input,
+            GenerativeAiProvider provider, Instant now) {
         AnalysisImageDocument document = imageDocumentRepository.findById(analysis.getAnalysisId()).orElse(null);
         if (document == null || !validImageDocument(document, input)) {
             failPreparation(analysis, AnalysisFailureCode.IMAGE_DOCUMENT_UNAVAILABLE,
                     "The durable image document is missing or failed its integrity check", now);
             return null;
         }
-        // Fase 1 has no versioned image prompt or multimodal provider path.
-        failPreparation(analysis, AnalysisFailureCode.AI_INVALID_REQUEST,
-                "Image analysis is not configured", now);
-        return null;
+        if (!provider.supportsAttachment(document.getMediaType())) {
+            failPreparation(analysis, AnalysisFailureCode.AI_INVALID_REQUEST,
+                    "The active provider does not support image attachments", now);
+            return null;
+        }
+        String description = input.getProcessedText();
+        if (description == null || description.isBlank()) {
+            description = "No se proporcionó una descripción adicional";
+        }
+        return new PreparedInput(promptRenderer.render(IMAGE_PROMPT,
+                Map.of("USER_DESCRIPTION", description)),
+                List.of(new AiAttachment(document.getMediaType(), document.getContent())));
     }
 
     private boolean validImageDocument(AnalysisImageDocument document, AnalysisInput input) {
@@ -211,6 +221,7 @@ public class AnalysisAttemptService {
         JsonNode metadata = input.getSourceMetadata();
         return metadata != null
                 && document.getMediaType().equals(metadata.path("mediaType").asText())
+                && document.getMediaType().equals(metadata.path("originalMediaType").asText())
                 && document.getSizeBytes() == metadata.path("sizeBytes").asLong(-1)
                 && document.getSha256().equals(metadata.path("sha256").asText())
                 && document.getOriginalSizeBytes() == metadata.path("originalSizeBytes").asLong(-1)
@@ -391,6 +402,15 @@ public class AnalysisAttemptService {
             parameters.put("attachmentSizeBytes", metadata.path("sizeBytes").asLong());
             parameters.put("attachmentSha256", metadata.path("sha256").asText());
             parameters.put("pageCount", metadata.path("pageCount").asInt());
+        }
+        if (analysis.getInputType() == AnalysisInputType.IMAGE) {
+            JsonNode metadata = input.getSourceMetadata();
+            parameters.put("attachmentMediaType", metadata.path("mediaType").asText());
+            parameters.put("attachmentSizeBytes", metadata.path("sizeBytes").asLong());
+            parameters.put("attachmentSha256", metadata.path("sha256").asText());
+            parameters.put("width", metadata.path("width").asInt());
+            parameters.put("height", metadata.path("height").asInt());
+            parameters.put("normalizationVersion", metadata.path("normalizationVersion").asText());
         }
         return parameters;
     }

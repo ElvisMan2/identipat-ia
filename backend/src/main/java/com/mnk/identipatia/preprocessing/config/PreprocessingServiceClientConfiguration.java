@@ -38,10 +38,20 @@ public class PreprocessingServiceClientConfiguration {
     }
 
     @Bean
+    RestClient preprocessingImageRestClient(PreprocessingServiceProperties properties) {
+        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
+        requestFactory.setConnectTimeout(properties.connectTimeout());
+        requestFactory.setReadTimeout(properties.imageTimeout());
+        return RestClient.builder().baseUrl(properties.baseUrl().toString())
+                .requestFactory(requestFactory).build();
+    }
+
+    @Bean
     PreprocessingServiceClient preprocessingServiceClient(
             @Qualifier("preprocessingPdfRestClient") RestClient pdfRestClient,
             @Qualifier("preprocessingAudioRestClient") RestClient audioRestClient,
+            @Qualifier("preprocessingImageRestClient") RestClient imageRestClient,
             ObjectMapper objectMapper) {
-        return new PreprocessingServiceClient(pdfRestClient, audioRestClient, objectMapper);
+        return new PreprocessingServiceClient(pdfRestClient, audioRestClient, imageRestClient, objectMapper);
     }
 }

@@ -75,7 +75,9 @@ public class GeminiGenerativeAiProvider implements GenerativeAiProvider {
 
     @Override
     public boolean supportsAttachment(String mediaType) {
-        return "application/pdf".equalsIgnoreCase(mediaType);
+        return "application/pdf".equalsIgnoreCase(mediaType)
+                || "image/jpeg".equalsIgnoreCase(mediaType)
+                || "image/png".equalsIgnoreCase(mediaType);
     }
 
     @Override
