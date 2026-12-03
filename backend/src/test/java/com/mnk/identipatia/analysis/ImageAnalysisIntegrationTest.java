@@ -2,6 +2,9 @@ package com.mnk.identipatia.analysis;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mnk.identipatia.ai.GenerativeAiProvider;
+import com.mnk.identipatia.ai.model.GenerativeAiResponse;
+import com.mnk.identipatia.ai.model.ProviderExecution;
+import com.mnk.identipatia.ai.model.TokenUsage;
 import com.mnk.identipatia.ai.config.AiProperties;
 import com.mnk.identipatia.analysis.model.Analysis;
 import com.mnk.identipatia.analysis.model.AnalysisStatus;
@@ -15,6 +18,7 @@ import com.mnk.identipatia.analysis.service.AnalysisCreationPersistenceService;
 import com.mnk.identipatia.analysis.model.AnalysisInputType;
 import com.mnk.identipatia.analysis.service.ImagePreparationPort;
 import com.mnk.identipatia.analysis.worker.AnalysisAttemptService;
+import com.mnk.identipatia.analysis.worker.AnalysisWorker;
 import com.mnk.identipatia.model.User;
 import com.mnk.identipatia.TestLegalDocumentFixture;
 import com.mnk.identipatia.legal.repository.LegalDocumentHistoryRepository;
@@ -99,6 +103,7 @@ class ImageAnalysisIntegrationTest {
     @Autowired AnalysisImageDocumentRepository images;
     @Autowired AiInvocationRepository invocations;
     @Autowired AnalysisAttemptService attempts;
+    @Autowired AnalysisWorker worker;
     @Autowired AnalysisImageRetentionService retention;
     @Autowired AnalysisCreationPersistenceService creation;
     @Autowired JwtService jwt;
@@ -115,6 +120,9 @@ class ImageAnalysisIntegrationTest {
     void setUp() {
         jdbc.update("DELETE FROM analysis_idempotency_keys");
         jdbc.update("DELETE FROM analysis_admissions");
+        jdbc.update("DELETE FROM analysis_report_contexts");
+        jdbc.update("DELETE FROM analysis_results");
+        invocations.deleteAll();
         images.deleteAll();
         inputs.deleteAll();
         analyses.deleteAll();
@@ -124,6 +132,7 @@ class ImageAnalysisIntegrationTest {
         users.deleteAll();
         TestLegalDocumentFixture.ensureCurrent(legalDocuments, legalHistory);
         reset(provider, aiProperties, preparation);
+        when(provider.providerId()).thenReturn("fake");
         when(aiProperties.enabled()).thenReturn(true);
         when(preparation.available()).thenReturn(true);
         when(provider.supportsAttachment("image/jpeg")).thenReturn(true);
@@ -308,6 +317,29 @@ class ImageAnalysisIntegrationTest {
     }
 
     @Test
+    void changedOriginalMediaTypeMetadataFailsBeforeInvocation() throws Exception {
+        String accepted = mvc.perform(multipart("/analyses/image").file(image(ORIGINAL))
+                        .header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isAccepted()).andReturn().getResponse().getContentAsString();
+        UUID id = UUID.fromString(mapper.readTree(accepted).path("analysisId").asText());
+        var input = inputs.findById(id).orElseThrow();
+        var metadata = (com.fasterxml.jackson.databind.node.ObjectNode) input.getSourceMetadata().deepCopy();
+        metadata.put("originalMediaType", "image/jpeg");
+        input.setSourceMetadata(metadata);
+        inputs.saveAndFlush(input);
+        Analysis analysis = analyses.findById(id).orElseThrow();
+        analysis.setStatus(AnalysisStatus.ANALYZING);
+        analysis.setLeaseOwner("image-test-worker");
+        analysis.setLeaseUntil(Instant.now().plusSeconds(60));
+        analyses.saveAndFlush(analysis);
+        assertThat(attempts.prepare(id, "image-test-worker", provider)).isEmpty();
+        assertThat(analyses.findById(id).orElseThrow().getFailureCode())
+                .isEqualTo("IMAGE_DOCUMENT_UNAVAILABLE");
+        assertThat(invocations.count()).isZero();
+        verify(provider, never()).generate(any());
+    }
+
+    @Test
     void imageInsertionFailureRollsBackAnalysisAndInput() {
         var invalid = new AnalysisCreationPersistenceService.ImageDocumentPayload(
                 NORMALIZED, "image/png", "invalid-hash", "a".repeat(64), ORIGINAL.length,
@@ -322,7 +354,7 @@ class ImageAnalysisIntegrationTest {
     }
 
     @Test
-    void workerRejectsImageWithoutPromptAndRetentionOnlyDeletesTerminalImage() throws Exception {
+    void workerPreparesImagePromptAttachmentAndRetentionOnlyDeletesTerminalImage() throws Exception {
         String response = mvc.perform(multipart("/analyses/image").file(image(ORIGINAL))
                         .header(HttpHeaders.AUTHORIZATION, bearer))
                 .andExpect(status().isAccepted()).andReturn().getResponse().getContentAsString();
@@ -332,11 +364,29 @@ class ImageAnalysisIntegrationTest {
         analysis.setLeaseOwner("image-test-worker");
         analysis.setLeaseUntil(Instant.now().plusSeconds(60));
         analyses.saveAndFlush(analysis);
-        assertThat(attempts.prepare(id, "image-test-worker", provider)).isEmpty();
-        assertThat(analyses.findById(id).orElseThrow().getFailureCode()).isEqualTo("AI_INVALID_REQUEST");
+        var prepared = attempts.prepare(id, "image-test-worker", provider).orElseThrow();
+        assertThat(prepared.request().prompt().reference().promptId())
+                .isEqualTo("intellectual-property-image-analysis");
+        assertThat(prepared.request().prompt().reference().version()).isEqualTo("1.0");
+        assertThat(prepared.request().attachments()).singleElement().satisfies(attachment -> {
+            assertThat(attachment.mediaType()).isEqualTo("image/png");
+            assertThat(attachment.content()).isEqualTo(NORMALIZED);
+        });
         verify(provider, never()).generate(any());
-        assertThat(invocations.count()).isZero();
+        assertThat(invocations.count()).isEqualTo(1);
+        var invocation = invocations.findAll().getFirst();
+        assertThat(invocation.getRequestParameters().path("attachmentSha256").asText())
+                .isEqualTo(sha256(NORMALIZED));
+        assertThat(invocation.getRequestParameters().toString())
+                .doesNotContain("private-name", "contexto", "base64", "exif");
         assertThat(retention.deleteExpiredTerminalDocuments()).isZero();
+        analysis.setStatus(AnalysisStatus.FAILED);
+        analysis.setFailedAt(Instant.now());
+        analysis.setFailureCode("WORKER_PROCESSING_ERROR");
+        analysis.setFailureMessage("Synthetic terminal state");
+        analysis.setLeaseOwner(null);
+        analysis.setLeaseUntil(null);
+        analyses.saveAndFlush(analysis);
         jdbc.update("UPDATE analyses SET updated_at = ? WHERE analysis_id = ?",
                 java.sql.Timestamp.from(Instant.now().minusSeconds(10)), id);
         jdbc.update("""
@@ -348,6 +398,42 @@ class ImageAnalysisIntegrationTest {
         assertThat(images.count()).isZero();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM analysis_pdf_documents", Long.class))
                 .isEqualTo(1L);
+    }
+
+    @Test
+    void fakeProviderCompletesImageAnalysisWithExistingResultSchema() throws Exception {
+        String accepted = mvc.perform(multipart("/analyses/image").file(image(ORIGINAL))
+                        .header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isAccepted()).andReturn().getResponse().getContentAsString();
+        UUID id = UUID.fromString(mapper.readTree(accepted).path("analysisId").asText());
+        var structured = mapper.readTree("""
+                {
+                  "schemaVersion":"analysis-result/3.0",
+                  "summary":"La imagen muestra una apariencia visual; se requiere más contexto.",
+                  "protectionOptions":[],
+                  "patentScreening":{"applicable":false,
+                    "article15":{"assessment":"NO_POTENTIAL_MATCH","rationale":"Sin datos técnicos.","matches":[]},
+                    "article20":{"assessment":"NO_POTENTIAL_MATCH","rationale":"Sin datos técnicos.","matches":[]}},
+                  "geneticResourceAccess":{"assessment":"NOT_INDICATED",
+                    "rationale":"No se observa indicio de acceso.","missingInformation":[]},
+                  "traditionalKnowledgeAccess":{"assessment":"NOT_INDICATED",
+                    "rationale":"No se observa indicio de uso.","missingInformation":[]},
+                  "observations":[], "warnings":["Se requiere información adicional."]
+                }
+                """);
+        when(provider.generate(any())).thenReturn(new GenerativeAiResponse(
+                new ProviderExecution("fake", "fake-model", "image-test"),
+                structured, mapper.createObjectNode(),
+                new TokenUsage(10L, 5L, 15L, mapper.createObjectNode()), "STOP", 1L));
+        assertThat(worker.processOneSynchronously()).isTrue();
+        assertThat(analyses.findById(id).orElseThrow().getStatus())
+                .as("failure code: %s", analyses.findById(id).orElseThrow().getFailureCode())
+                .isEqualTo(AnalysisStatus.COMPLETED);
+        assertThat(invocations.count()).isEqualTo(1);
+        mvc.perform(get("/analyses/{analysisId}", id)
+                        .header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.schemaVersion").value("analysis-result/3.0"));
     }
 
     private static MockMultipartFile image(byte[] content) {

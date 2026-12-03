@@ -21,6 +21,15 @@ class Settings(BaseSettings):
         gt=0,
         validation_alias="PREPROCESSING_PDF_MAX_PAGES",
     )
+    image_max_file_size_bytes: int = Field(
+        default=5_242_880, gt=0, validation_alias="PREPROCESSING_IMAGE_MAX_FILE_SIZE_BYTES"
+    )
+    image_max_pixels: int = Field(
+        default=20_000_000, gt=0, validation_alias="PREPROCESSING_IMAGE_MAX_PIXELS"
+    )
+    image_max_output_size_bytes: int = Field(
+        default=5_242_880, gt=0, validation_alias="PREPROCESSING_IMAGE_MAX_OUTPUT_SIZE_BYTES"
+    )
     audio_max_file_size_bytes: int = Field(
         default=20_971_520,
         gt=0,

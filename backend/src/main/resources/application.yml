@@ -82,6 +82,7 @@ app:
     connect-timeout: ${PREPROCESSING_SERVICE_CONNECT_TIMEOUT:5s}
     pdf-timeout: ${PREPROCESSING_PDF_TIMEOUT:15s}
     audio-timeout: ${PREPROCESSING_AUDIO_TIMEOUT:300s}
+    image-timeout: ${PREPROCESSING_IMAGE_TIMEOUT:30s}
   jwt:
     secret: ${JWT_SECRET:identipat-dev-secret-key-change-me-32chars}
     expiration-ms: ${JWT_EXPIRATION_MS:3600000}

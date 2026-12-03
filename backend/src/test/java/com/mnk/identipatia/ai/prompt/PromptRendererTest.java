@@ -14,6 +14,24 @@ class PromptRendererTest {
     private static final PromptReference SMOKE = new PromptReference("provider-smoke-test", "1.0");
 
     @Test
+    void imagePromptRendersOptionalDescriptionWithInstitutionalRules() {
+        PromptReference image = new PromptReference("intellectual-property-image-analysis", "1.0");
+        PromptRenderer renderer = new PromptRenderer(new PromptRegistry());
+        for (String description : new String[] {"No se proporcionó una descripción adicional",
+                "Boceto sintético"}) {
+            RenderedPrompt rendered = renderer.render(image, Map.of("USER_DESCRIPTION", description));
+            assertThat(rendered.messages()).hasSize(2);
+            assertThat(rendered.messages().getFirst().content())
+                    .contains("Decisión 391", "Ley N.º 27811", "artículos 15 y 20")
+                    .contains("imagen adjunta", "observaciones visuales y declaraciones explícitas")
+                    .contains("no prueba por sí solo que esa afirmación sea verdadera");
+            assertThat(rendered.messages().getLast().content()).contains(description)
+                    .doesNotContain("{{USER_DESCRIPTION}}");
+            assertThat(rendered.templateHash()).matches("[a-f0-9]{64}");
+        }
+    }
+
+    @Test
     void loadsUtf8ClasspathPromptAndRendersAllVariables() {
         RenderedPrompt rendered = new PromptRenderer(new PromptRegistry())
                 .render(SMOKE, Map.of("TEST_LABEL", "integración-ñ"));

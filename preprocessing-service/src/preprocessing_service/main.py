@@ -8,6 +8,7 @@ from fastapi import FastAPI
 
 from preprocessing_service.api.audio import router as audio_router
 from preprocessing_service.api.health import router as health_router
+from preprocessing_service.api.image import router as image_router
 from preprocessing_service.api.pdf import router as pdf_router
 from preprocessing_service.core.config import Settings
 from preprocessing_service.services.audio_transcriber import AudioTranscriptionService
@@ -43,6 +44,7 @@ def create_app(
     app.state.audio_service = service_audio
     app.include_router(health_router)
     app.include_router(pdf_router)
+    app.include_router(image_router)
     app.include_router(audio_router)
     return app
 
