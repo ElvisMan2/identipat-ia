@@ -64,7 +64,7 @@ public class AdminOperationalAnalysisController {
             @RequestParam(required = false) String status,
             @Parameter(description = "STANDARD o ADMIN")
             @RequestParam(required = false) String origin,
-            @Parameter(description = "TEXT, PDF o AUDIO")
+            @Parameter(description = "TEXT, PDF, AUDIO o IMAGE")
             @RequestParam(required = false) String inputType,
             @Parameter(description = "field,direction; campos: createdAt, status, inputType, analysisId",
                     example = OperationalAnalysisListCriteria.DEFAULT_SORT)

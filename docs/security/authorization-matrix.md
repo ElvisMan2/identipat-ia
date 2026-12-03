@@ -1,7 +1,7 @@
 # Matriz de autorización vigente — IDENTIPAT-IA
 
-**Estado verificado hasta:** F1.10A2C backend sobre F1.1B/F1.8D
-**Última actualización:** 3 de noviembre de 2026
+**Estado verificado hasta:** F1.11 backend sobre F1.10A2C/F1.1B/F1.8D
+**Última actualización:** 2 de diciembre de 2026
 
 Las rutas son relativas a `/identipat-ia`. Existen tres categorías separadas:
 
@@ -20,8 +20,9 @@ Las rutas son relativas a `/identipat-ia`. Existen tres categorías separadas:
 | `POST /standard-session/consent` | `STANDARD_SESSION + CSRF` | `ACCEPTED` crea/reutiliza aceptación user+hash+momento efectivo; `REJECTED` no persiste ni cierra la sesión. |
 | `DELETE /standard-session` | `STANDARD_SESSION + CSRF` | Revoca server-side y elimina la cookie. |
 | `POST /analyses/text` | `STANDARD_SESSION + consentimiento + CSRF` **o** `ADMIN_JWT` | STANDARD conserva el flujo de sesión. ADMIN se deriva del JWT. `Idempotency-Key` se acota a user+sesión STANDARD o user ADMIN y nunca sustituye controles de acceso. |
-| `POST /analyses/pdf` | `STANDARD_SESSION + consentimiento + CSRF` **o** `ADMIN_JWT` | Reclama idempotencia y admisión antes de extraer; aplica la misma resolución dual y no conserva el binario. |
+| `POST /analyses/pdf` | `STANDARD_SESSION + consentimiento + CSRF` **o** `ADMIN_JWT` | Reclama idempotencia y admisión antes de inspeccionar; conserva el PDF de forma durable durante su ventana de retención. |
 | `POST /analyses/audio` | `STANDARD_SESSION + consentimiento + CSRF` **o** `ADMIN_JWT` | Reclama idempotencia y admisión antes de transcribir; aplica la misma resolución dual y no conserva el audio. |
+| `POST /analyses/image` | `STANDARD_SESSION + consentimiento + CSRF` **o** `ADMIN_JWT` | Deshabilitado por defecto (`503 IMAGE_ANALYSIS_UNAVAILABLE`); cuando todas las dependencias estén listas, admite una imagen JPEG/PNG y guarda solo el binario normalizado. |
 | `GET /analyses/{analysisId}` | `STANDARD_SESSION` propia **o** `ADMIN_JWT` propietario | STANDARD se aísla por `session_id`; ADMIN por `user_id` y `session_id IS NULL`. Un recurso ajeno responde `404`. |
 | `GET /analyses/{analysisId}/report[.pdf]` | `STANDARD_SESSION` propia **o** `ADMIN_JWT` propietario | Misma precedencia Bearer y aislamiento que el análisis. Solo `COMPLETED`; no expone PII ni metadata IA. |
 | `GET /analyses/{analysisId}/guidance` | `STANDARD_SESSION` propia **o** `ADMIN_JWT` propietario | Reutiliza `AnalysisAccessResolver`, solo acepta `COMPLETED` y resuelve el catálogo institucional ACTIVE vigente. |
@@ -47,7 +48,7 @@ La autorización combina la configuración HTTP de Spring Security con validacio
 - los servicios de sesión temporal solo aceptan usuarios `STANDARD` activos; una sesión histórica de un usuario cuyo tipo actual no sea `STANDARD` se considera inválida para consulta, consentimiento y análisis;
 - `AnalysisAccessResolver` selecciona exactamente un modo: Bearer presente implica intento `ADMIN_JWT`; sin Bearer se usa `STANDARD_SESSION`;
 - `GET /analyses/{analysisId}` consulta por `analysis_id + session_id` para STANDARD o por `analysis_id + user_id + session_id IS NULL` para ADMIN;
-- `POST /analyses/text`, `/analyses/pdf` y `/analyses/audio` exigen aceptación para `user_id + current legal hash + current legal updated_at` únicamente en modo STANDARD, antes de preprocessing o IA.
+- `POST /analyses/text`, `/analyses/pdf`, `/analyses/audio` y `/analyses/image` exigen aceptación para `user_id + current legal hash + current legal updated_at` únicamente en modo STANDARD, antes de preprocessing o IA.
 - el replay idempotente ocurre solo después de resolver actor, sesión y consentimiento vigentes. Una sesión STANDARD distinta no comparte scope ni recibe el `analysisId`; un Bearer inválido no cae a cookie.
 - `POST /analyses/{analysisId}/guidance/{protectionType}/view` solo continúa en modo STANDARD, exige ownership por `session_id` y rechaza explícitamente el modo ADMIN.
 

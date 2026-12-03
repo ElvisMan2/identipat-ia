@@ -35,6 +35,16 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void oversizedMultipartUsesImageCodeForImageEndpoint() {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/analyses/image");
+        request.setServletPath("/analyses/image");
+
+        Map<String, Object> body = handler.handleMaxUploadSizeExceeded(request).getBody();
+
+        assertThat(body).containsEntry("code", "IMAGE_TOO_LARGE");
+    }
+
+    @Test
     void unreadableGuidanceViewUsesEndpointSpecificCode() {
         MockHttpServletRequest request = new MockHttpServletRequest(
                 "POST", "/analyses/00000000-0000-0000-0000-000000000000/guidance/UTILITY_MODEL/view");

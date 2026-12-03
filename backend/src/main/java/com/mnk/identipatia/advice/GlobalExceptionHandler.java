@@ -143,13 +143,15 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     public ResponseEntity<Map<String, Object>> handleMaxUploadSizeExceeded(HttpServletRequest request) {
         boolean audio = request.getServletPath().endsWith("/analyses/audio");
+        boolean image = request.getServletPath().endsWith("/analyses/image");
         Map<String, Object> error = new HashMap<>();
         error.put("timestamp", LocalDateTime.now());
         error.put("status", HttpStatus.PAYLOAD_TOO_LARGE.value());
         error.put("error", HttpStatus.PAYLOAD_TOO_LARGE.getReasonPhrase());
-        error.put("code", audio ? "AUDIO_TOO_LARGE" : "PDF_TOO_LARGE");
+        error.put("code", audio ? "AUDIO_TOO_LARGE" : image ? "IMAGE_TOO_LARGE" : "PDF_TOO_LARGE");
         error.put("message", audio
                 ? "The audio exceeds the configured size limit"
+                : image ? "The image exceeds the configured size limit"
                 : "The PDF exceeds the configured size limit");
         return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE).body(error);
     }
