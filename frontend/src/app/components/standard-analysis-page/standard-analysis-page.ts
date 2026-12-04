@@ -30,6 +30,8 @@ export class StandardAnalysisPageComponent implements OnChanges, OnDestroy {
   @Input() selectedPdf: File | null = null;
   @Input() pdfErrorMessage = '';
   @Input() selectedAudio: File | null = null;
+  @Input() selectedImage: File | null = null;
+  @Input() imageErrorMessage = '';
   @Input() recordingAudio = false;
   @Input() recordingTimeLabel = '';
   @Input() analysisMessage = '';
@@ -58,6 +60,15 @@ export class StandardAnalysisPageComponent implements OnChanges, OnDestroy {
   private readonly changeDetector = inject(ChangeDetectorRef);
 
   ngOnChanges(changes: SimpleChanges): void {
+    if (changes['selectedImage']) {
+      if (this.imagePreviewUrl) URL.revokeObjectURL(this.imagePreviewUrl);
+      this.imagePreviewUrl = this.selectedImage ? URL.createObjectURL(this.selectedImage) : '';
+      if (this.selectedImage) {
+        requestAnimationFrame(() => {
+          (this.document.getElementById('description') as HTMLTextAreaElement | null)?.focus();
+        });
+      }
+    }
     if (!changes['submittingAnalysis']) return;
 
     if (this.submittingAnalysis) {
@@ -71,6 +82,7 @@ export class StandardAnalysisPageComponent implements OnChanges, OnDestroy {
 
   ngOnDestroy(): void {
     this.clearCuriosityTimer();
+    if (this.imagePreviewUrl) URL.revokeObjectURL(this.imagePreviewUrl);
   }
 
   private showRandomCuriosity(): void {
@@ -102,6 +114,11 @@ export class StandardAnalysisPageComponent implements OnChanges, OnDestroy {
   @Output() toggleRecording = new EventEmitter<void>();
   @Output() pdfSelected = new EventEmitter<Event>();
   @Output() pdfDropped = new EventEmitter<File>();
+  @Output() imageSelected = new EventEmitter<Event>();
+  @Output() imageDropped = new EventEmitter<File>();
+  @Output() removeImage = new EventEmitter<void>();
+  @Output() dismissImageError = new EventEmitter<void>();
+  imagePreviewUrl = '';
   @Output() dismissPdfTooLarge = new EventEmitter<void>();
   @Output() submitAnalysis = new EventEmitter<void>();
   @Output() stopRecording = new EventEmitter<void>();
@@ -142,7 +159,8 @@ export class StandardAnalysisPageComponent implements OnChanges, OnDestroy {
 
     const file = event.dataTransfer?.files.item(0);
     if (file) {
-      this.pdfDropped.emit(file);
+      if (file.type.startsWith('image/')) this.imageDropped.emit(file);
+      else this.pdfDropped.emit(file);
     }
   }
 }

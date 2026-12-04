@@ -33,7 +33,7 @@ const standardLastCountedAnalysisKey = 'identipat.standard.lastCountedAnalysis';
 const standardPredictionLimit = 3;
 type AdditionalOrientationType = 'INDUSTRIAL_DESIGN' | 'COPYRIGHT' | 'DISTINCTIVE_SIGN' | 'PLANT_BREEDER_CERTIFICATE' | 'TRADE_SECRET';
 type StandardAccessState = 'UNIDENTIFIED' | 'IDENTIFYING' | 'SESSION_CREATING' | 'CONSENT_REQUIRED' | 'READY' | 'BLOCKED';
-type AnalysisIntentType = 'TEXT' | 'PDF' | 'AUDIO';
+type AnalysisIntentType = 'TEXT' | 'PDF' | 'AUDIO' | 'IMAGE';
 const AUDIO_RECORDING_LIMIT_MS = 60_000;
 
 interface PendingAnalysisIntent {
@@ -293,6 +293,8 @@ export class App {
   readonly selectedPdf = signal<File | null>(null);
   readonly pdfErrorMessage = signal('');
   readonly selectedAudio = signal<File | null>(null);
+  readonly selectedImage = signal<File | null>(null);
+  readonly imageErrorMessage = signal('');
   readonly pendingAnalysisId = signal<string | null>(null);
   readonly canResumePendingAnalysis = signal(false);
   readonly recordingAudio = signal(false);
@@ -505,8 +507,30 @@ export class App {
   }, { validators: this.passwordMatchValidator });
 
   readonly analysisForm = this.fb.nonNullable.group({
-    description: ['', [Validators.required, Validators.minLength(20), Validators.maxLength(20000)]]
+    description: ['', [Validators.required, this.minimumWordsValidator(50), this.maximumWordsValidator(5000)]]
   });
+
+  private minimumWordsValidator(minimum: number) {
+    return (control: AbstractControl): ValidationErrors | null => {
+      const value = String(control.value ?? '').trim();
+      if (!value) {
+        return null;
+      }
+      const wordCount = value.split(/\s+/).filter(Boolean).length;
+      return wordCount >= minimum ? null : { minimumWords: { required: minimum, actual: wordCount } };
+    };
+  }
+
+  private maximumWordsValidator(maximum: number) {
+    return (control: AbstractControl): ValidationErrors | null => {
+      const value = String(control.value ?? '').trim();
+      if (!value) {
+        return null;
+      }
+      const wordCount = value.split(/\s+/).filter(Boolean).length;
+      return wordCount <= maximum ? null : { maximumWords: { required: maximum, actual: wordCount } };
+    };
+  }
 
   private documentValidator(control: AbstractControl): ValidationErrors | null {
     if (!control.value) {
@@ -897,6 +921,8 @@ export class App {
     this.reportLoadError.set('');
     this.selectedPdf.set(null);
     this.selectedAudio.set(null);
+    this.selectedImage.set(null);
+    this.imageErrorMessage.set('');
     this.clearPendingAnalysisIntent();
     if (!this.adminAuthenticated()) {
       this.standardAccessState.set('READY');
@@ -2203,7 +2229,14 @@ export class App {
     }
     const selectedPdf = this.selectedPdf();
     const selectedAudio = this.selectedAudio();
-    if (!selectedPdf && !selectedAudio && this.analysisForm.invalid) {
+    const selectedImage = this.selectedImage();
+    if (selectedImage) {
+      const description = this.analysisForm.controls.description.value.trim();
+      if (description.split(/\s+/).filter(Boolean).length < 20) {
+        this.imageErrorMessage.set('Cuando adjuntas una imagen, la descripción debe tener al menos 20 palabras.');
+        return;
+      }
+    } else if (!selectedPdf && !selectedAudio && this.analysisForm.invalid) {
       this.analysisForm.markAllAsTouched();
       return;
     }
@@ -2216,7 +2249,7 @@ export class App {
     this.reportLoadError.set('');
 
     if (this.useExampleAnalysis) {
-      this.loadExampleAnalysis(selectedPdf ? 'PDF' : selectedAudio ? 'AUDIO' : 'TEXT');
+      this.loadExampleAnalysis(selectedImage ? 'IMAGE' : selectedPdf ? 'PDF' : selectedAudio ? 'AUDIO' : 'TEXT');
       return;
     }
 
@@ -2224,7 +2257,7 @@ export class App {
     const adminAccessToken = this.adminAuthenticated() ? this.userService.getAccessToken() : '';
     let intent: PendingAnalysisIntent;
     try {
-      intent = this.resolveAnalysisIntent(description, selectedPdf, selectedAudio);
+      intent = this.resolveAnalysisIntent(description, selectedPdf, selectedAudio, selectedImage);
     } catch {
       this.submittingAnalysis.set(false);
       this.analysisMessage.set('Tu navegador no pudo generar una clave segura. Actualízalo e inténtalo nuevamente.');
@@ -2237,7 +2270,9 @@ export class App {
       return;
     }
 
-    const request = selectedPdf
+    const request = selectedImage
+      ? this.standardAnalysisService.createImageAnalysis(selectedImage, description, intent.key, adminAccessToken)
+      : selectedPdf
       ? this.standardAnalysisService.createPdfAnalysis(selectedPdf, intent.key, adminAccessToken)
       : selectedAudio
         ? this.standardAnalysisService.createAudioAnalysis(selectedAudio, intent.key, adminAccessToken)
@@ -2270,10 +2305,11 @@ export class App {
   private resolveAnalysisIntent(
     description: string,
     pdf: File | null,
-    audio: File | null
+    audio: File | null,
+    image: File | null
   ): PendingAnalysisIntent {
-    const type: AnalysisIntentType = pdf ? 'PDF' : audio ? 'AUDIO' : 'TEXT';
-    const file = pdf ?? audio;
+    const type: AnalysisIntentType = image ? 'IMAGE' : pdf ? 'PDF' : audio ? 'AUDIO' : 'TEXT';
+    const file = image ?? pdf ?? audio;
     const current = this.pendingAnalysisIntent;
     const unchanged = current?.type === type
       && (type === 'TEXT' ? current.description === description : current.file === file);
@@ -2284,7 +2320,7 @@ export class App {
     const intent: PendingAnalysisIntent = {
       type,
       key: this.createIdempotencyKey(),
-      description: type === 'TEXT' ? description : null,
+      description: type === 'TEXT' || type === 'IMAGE' ? description : null,
       file,
       analysisId: null
     };
@@ -2416,12 +2452,15 @@ export class App {
 
     const pdf = this.selectedPdf();
     const audio = this.selectedAudio();
-    const currentType: AnalysisIntentType = pdf ? 'PDF' : audio ? 'AUDIO' : 'TEXT';
-    const currentFile = pdf ?? audio;
+    const image = this.selectedImage();
+    const currentType: AnalysisIntentType = image ? 'IMAGE' : pdf ? 'PDF' : audio ? 'AUDIO' : 'TEXT';
+    const currentFile = image ?? pdf ?? audio;
     const { description } = this.analysisForm.getRawValue();
     this.canResumePendingAnalysis.set(
       intent.type === currentType
-      && (currentType === 'TEXT' ? intent.description === description : intent.file === currentFile)
+      && (currentType === 'TEXT' || currentType === 'IMAGE'
+        ? intent.description === description && intent.file === currentFile
+        : intent.file === currentFile)
     );
   }
 
@@ -2471,6 +2510,44 @@ export class App {
     this.selectPdf(file);
   }
 
+  onImageSelected(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    this.selectImage(file);
+  }
+
+  onImageDropped(file: File): void {
+    this.selectImage(file);
+  }
+
+  private selectImage(file: File | undefined): void {
+    if (!file) return;
+    this.imageErrorMessage.set('');
+    if (!['image/jpeg', 'image/png'].includes(file.type)) {
+      this.imageErrorMessage.set('Solo se permiten imágenes JPG, JPEG o PNG.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      this.imageErrorMessage.set('La imagen supera el límite permitido de 5 MiB.');
+      return;
+    }
+    this.selectedImage.set(file);
+    this.selectedPdf.set(null);
+    this.selectedAudio.set(null);
+    this.analysisForm.controls.description.setValue('');
+    this.analysisForm.controls.description.markAsUntouched();
+    this.analysisMessage.set('');
+    this.clearPendingAnalysisIntent();
+  }
+
+  removeSelectedImage(): void {
+    this.selectedImage.set(null);
+    this.imageErrorMessage.set('');
+    this.analysisForm.controls.description.markAsTouched();
+    this.clearPendingAnalysisIntent();
+  }
+
   private selectPdf(file: File | undefined): void {
     if (!file) {
       return;
@@ -2479,15 +2556,17 @@ export class App {
     this.pdfErrorMessage.set('');
     this.selectedPdf.set(file);
     this.selectedAudio.set(null);
+    this.selectedImage.set(null);
+    this.imageErrorMessage.set('');
     this.analysisForm.controls.description.setValue('');
     this.analysisForm.controls.description.markAsUntouched();
     this.analysisMessage.set('');
     this.clearPendingAnalysisIntent();
-    window.setTimeout(() => this.submitAnalysis(), 0);
   }
 
   removeSelectedPdf(): void {
     this.selectedPdf.set(null);
+    this.selectedImage.set(null);
     this.analysisForm.controls.description.setValue('');
     this.analysisForm.controls.description.markAsUntouched();
     this.analysisMessage.set('');
@@ -2525,6 +2604,8 @@ export class App {
         const blob = new Blob(this.recordingChunks, { type });
         this.selectedAudio.set(new File([blob], `grabacion-${Date.now()}.${extension}`, { type }));
         this.selectedPdf.set(null);
+        this.selectedImage.set(null);
+        this.imageErrorMessage.set('');
         this.analysisForm.controls.description.setValue('');
         this.analysisForm.controls.description.markAsUntouched();
         this.recordingAudio.set(false);
@@ -2589,6 +2670,7 @@ export class App {
 
   removeSelectedAudio(): void {
     this.selectedAudio.set(null);
+    this.selectedImage.set(null);
     this.analysisForm.controls.description.setValue('');
     this.analysisForm.controls.description.markAsUntouched();
     this.analysisMessage.set('');
@@ -2622,6 +2704,7 @@ export class App {
         if (analysis.status === 'COMPLETED' || analysis.status === 'FAILED') {
           this.selectedPdf.set(null);
           this.selectedAudio.set(null);
+          this.selectedImage.set(null);
           this.clearPendingAnalysisIntent();
           if (analysis.status === 'FAILED') {
             this.submittingAnalysis.set(false);

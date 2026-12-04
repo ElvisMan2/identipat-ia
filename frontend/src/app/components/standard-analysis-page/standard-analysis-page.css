@@ -19,6 +19,12 @@ textarea { width: 100%; resize: vertical; border: 1px solid var(--line); border-
 textarea:focus { border-color: var(--teal); box-shadow: 0 0 0 3px rgb(20 108 99 / .13); }
 .pdf-drop-zone { position: relative; }
 .pdf-drop-zone.drag-over::after { position: absolute; inset: 0; border: 2px dashed var(--teal); background: rgb(20 108 99 / .08); content: ''; pointer-events: none; }
+.image-textarea-container { position: relative; }
+.image-textarea-container textarea { padding-top: 175px; }
+.image-selection { position: absolute; top: .75rem; left: .75rem; z-index: 1; display: grid; justify-items: start; width: fit-content; max-width: calc(100% - 1.5rem); gap: .5rem; pointer-events: none; }
+.image-selection img { display: block; width: min(240px, calc(100vw - 5rem)); height: 150px; object-fit: contain; }
+.image-selection button { position: absolute; top: .4rem; right: .4rem; z-index: 1; width: 32px; height: 32px; padding: 5px; border: 0; border-radius: 50%; background: #fff; cursor: pointer; pointer-events: auto; }
+.image-selection button img { display: block; width: 22px; height: 22px; object-fit: contain; }
 .drop-hint { margin: .45rem 0 0; color: var(--muted); font-size: .8rem; }
 .input-actions { display: flex; justify-content: flex-end; gap: .6rem; margin: .65rem 0 .35rem; }
 .voice-button, .pdf-button { border: 1px solid var(--teal); border-radius: 5px; padding: .58rem .85rem; color: var(--teal-dark); background: transparent; font-weight: 600; cursor: pointer; }

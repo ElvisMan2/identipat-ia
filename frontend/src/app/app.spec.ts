@@ -1167,7 +1167,7 @@ describe('App', () => {
     httpTesting.expectNone(`${environment.apiBaseUrl}/standard-session/consent`);
   });
 
-  it('should submit a selected PDF immediately and display the backend size error', async () => {
+  it('should submit a selected PDF only after the user submits and display the backend size error', async () => {
     const fixture = TestBed.createComponent(App);
     const app = fixture.componentInstance;
     const httpTesting = TestBed.inject(HttpTestingController);
@@ -1183,6 +1183,9 @@ describe('App', () => {
 
     app.onPdfSelected({ target: input } as unknown as Event);
     await new Promise(resolve => setTimeout(resolve, 0));
+
+    httpTesting.expectNone(`${environment.apiBaseUrl}/standard-session/csrf`);
+    app.submitAnalysis();
 
     httpTesting.expectOne(`${environment.apiBaseUrl}/standard-session/csrf`).flush({
       token: 'csrf',

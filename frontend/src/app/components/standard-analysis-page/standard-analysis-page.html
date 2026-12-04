@@ -77,7 +77,15 @@
     <form [formGroup]="analysisForm" (ngSubmit)="submitAnalysis.emit()" class="analysis-form">
       <label for="description">Descripción de la creación</label>
       <div class="pdf-drop-zone" [class.drag-over]="pdfDragOver" (dragenter)="onPdfDragEnter($event)" (dragover)="onPdfDragOver($event)" (dragleave)="onPdfDragLeave($event)" (drop)="onPdfDrop($event)">
-        @if (selectedPdf; as pdf) {
+        @if (selectedImage; as image) {
+          <div class="image-textarea-container">
+            <div class="image-selection" role="status" aria-label="Imagen seleccionada">
+              <button type="button" aria-label="Quitar imagen" title="Quitar imagen" (click)="removeImage.emit()"><img src="close.png" alt="" /></button>
+              <img [src]="imagePreviewUrl" alt="Vista previa de la imagen adjunta" />
+            </div>
+            <textarea id="description" formControlName="description" rows="10" placeholder="Describa su creación con al menos 20 palabras..."></textarea>
+          </div>
+        } @else if (selectedPdf; as pdf) {
           <div class="pdf-selection" role="status" aria-label="Archivo PDF seleccionado" style="height: 188px; position: relative; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 5px;">
             <button type="button" aria-label="Quitar archivo PDF" title="Quitar archivo PDF" (click)="removePdf.emit()" style="position: absolute; top: 8px; right: 8px; z-index: 1; width: 32px; height: 32px; padding: 5px; border: 0; border-radius: 50%; background: #fff; cursor: pointer;"><img src="close.png" alt="" style="display: block; width: 22px; height: 22px; object-fit: contain;" /></button>
             <img src="Icon_pdf_file.svg.webp" alt="" style="width: 72px; height: 72px;" />
@@ -91,15 +99,17 @@
           </div>
         } @else {
           <textarea id="description" formControlName="description" rows="10" placeholder="Escribe aquí la descripción de tu creación..."></textarea>
-          <p class="drop-hint">También puedes arrastrar un archivo PDF aquí.</p>
+          <p class="drop-hint">También puedes arrastrar un archivo PDF o una imagen JPG/PNG aquí.</p>
         }
       </div>
-      @if (!selectedPdf && !selectedAudio && analysisForm.controls['description']?.touched && analysisForm.controls['description']?.invalid) {
-        <p class="field-error">La descripción debe tener entre 20 y 20 000 caracteres.</p>
+      @if (!selectedImage && !selectedPdf && !selectedAudio && analysisForm.controls['description']?.touched && analysisForm.controls['description']?.invalid) {
+        <p class="field-error">La descripción de texto debe tener entre 50 y 5 000 palabras.</p>
       }
       <div class="input-actions">
         <button class="voice-button" type="button" [class.recording]="recordingAudio" [attr.aria-label]="recordingAudio ? 'Detener grabación' : 'Grabar descripción por voz'" (click)="toggleRecording.emit()">{{ recordingAudio ? 'Detener grabación' : 'Grabar voz' }}</button>
         <input #pdfInput type="file" accept="application/pdf" hidden (change)="pdfSelected.emit($event)" />
+        <input #imageInput type="file" accept="image/jpeg,image/png" hidden (change)="imageSelected.emit($event)" />
+        <button class="pdf-button" type="button" aria-label="Adjuntar imagen" (click)="imageInput.click()">Adjuntar imagen</button>
         <button class="pdf-button" type="button" aria-label="Adjuntar archivo PDF" (click)="pdfInput.click()">Adjuntar PDF</button>
       </div>
       <div class="analysis-actions">
@@ -140,6 +150,15 @@
           <h2 id="pdf-limit-title">No se pudo procesar el PDF</h2>
           <p>{{ pdfErrorMessage }}</p>
           <button class="primary-button" type="button" (click)="dismissPdfTooLarge.emit()">Entendido</button>
+        </div>
+      </section>
+    }
+    @if (imageErrorMessage) {
+      <section class="pdf-limit-modal" role="dialog" aria-modal="true" aria-labelledby="image-error-title">
+        <div class="recording-card pdf-limit-card">
+          <h2 id="image-error-title">No se pudo adjuntar la imagen</h2>
+          <p>{{ imageErrorMessage }}</p>
+          <button class="primary-button" type="button" (click)="dismissImageError.emit()">Entendido</button>
         </div>
       </section>
     }

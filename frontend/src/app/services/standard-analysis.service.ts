@@ -253,7 +253,30 @@ export class StandardAnalysisService {
           headers: this.csrf.headers().set('Idempotency-Key', idempotencyKey),
           withCredentials: true
         }
+
       ))
+    );
+  }
+
+  createImageAnalysis(
+    file: File,
+    description: string,
+    idempotencyKey: string,
+    accessToken = ''
+  ): Observable<AnalysisCreatedResponse> {
+    const body = new FormData();
+    body.append('file', file, file.name);
+    if (description.trim()) body.append('description', description);
+    if (accessToken) {
+      return this.http.post<AnalysisCreatedResponse>(`${this.endpoint}/analyses/image`, body, {
+        headers: { Authorization: `Bearer ${accessToken}`, 'Idempotency-Key': idempotencyKey }
+      });
+    }
+    return this.csrf.ensureToken().pipe(
+      switchMap(() => this.http.post<AnalysisCreatedResponse>(`${this.endpoint}/analyses/image`, body, {
+        headers: this.csrf.headers().set('Idempotency-Key', idempotencyKey),
+        withCredentials: true
+      }))
     );
   }
 
