@@ -57,7 +57,7 @@ class OperationalAnalysisExportCriteriaTest {
     void rejectsInvalidSharedFiltersRangeAndSortWithControlledCodes() {
         assertInvalidQuery(() -> criteria(null, null, null, "unknown", null, null, null));
         assertInvalidQuery(() -> criteria(null, null, null, null, "customer", null, null));
-        assertInvalidQuery(() -> criteria(null, null, null, null, null, "image", null));
+        assertInvalidQuery(() -> criteria(null, null, null, null, null, "unknown", null));
         assertInvalidQuery(() -> criteria(null, null, null, null, null, null, "password,asc"));
         assertInvalidQuery(() -> criteria(null, null, null, null, null, null, "createdAt,up"));
         assertInvalidQuery(() -> criteria(null, null, null, null, null, null, "createdAt"));

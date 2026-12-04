@@ -29,6 +29,11 @@ public class AnalysisWorkerConfiguration {
         return properties.pdf().cleanupInterval().toMillis();
     }
 
+    @Bean
+    Long analysisImageCleanupIntervalMillis(AnalysisProperties properties) {
+        return properties.image().cleanupInterval().toMillis();
+    }
+
     @Bean(name = "analysisTaskExecutor")
     ThreadPoolTaskExecutor analysisTaskExecutor(AnalysisProperties properties) {
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();

@@ -22,11 +22,13 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestPart;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.net.URI;
+import java.util.List;
 import java.util.UUID;
 
 @RestController
@@ -99,6 +101,31 @@ public class AnalysisController {
         AnalysisCreatedResponse created = service.createPdf(
                 accessResolver.resolve(request, authentication), file, idempotencyKey);
         return accepted(created);
+    }
+
+    @PostMapping(value = "/image", consumes = "multipart/form-data")
+    @Operation(summary = "Crear análisis desde una imagen",
+            description = "Acepta un JPEG o PNG y una descripción opcional. STANDARD requiere sesión, consentimiento y CSRF; ADMIN requiere Bearer JWT. La modalidad permanece deshabilitada hasta completar el procesamiento y la inferencia multimodal.",
+            security = {
+                    @SecurityRequirement(name = OpenApiConfig.STANDARD_SESSION),
+                    @SecurityRequirement(name = OpenApiConfig.BEARER_AUTH)
+            })
+    @ApiResponses({
+            @ApiResponse(responseCode = "202", description = "Imagen preparada, persistida y análisis recibido"),
+            @ApiResponse(responseCode = "409", description = "Consentimiento o idempotencia en conflicto"),
+            @ApiResponse(responseCode = "413", description = "IMAGE_TOO_LARGE"),
+            @ApiResponse(responseCode = "415", description = "UNSUPPORTED_IMAGE_MEDIA_TYPE"),
+            @ApiResponse(responseCode = "422", description = "Imagen o descripción inválida"),
+            @ApiResponse(responseCode = "503", description = "IMAGE_ANALYSIS_UNAVAILABLE")
+    })
+    public ResponseEntity<AnalysisCreatedResponse> createImage(
+            @RequestPart(name = "file", required = false) List<MultipartFile> files,
+            @RequestParam(name = "description", required = false) String description,
+            @RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey,
+            HttpServletRequest request,
+            Authentication authentication) {
+        return accepted(service.createImage(accessResolver.resolve(request, authentication),
+                files, description, idempotencyKey));
     }
 
     @PostMapping(value = "/audio", consumes = "multipart/form-data")

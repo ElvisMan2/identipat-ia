@@ -124,11 +124,16 @@ if (-not (Test-Path -LiteralPath $mavenWrapper -PathType Leaf)) {
     throw "Maven Wrapper not found at backend\mvnw.cmd."
 }
 
+
 Import-DotEnvFile -Path $envFile
 $env:SPRING_PROFILES_ACTIVE = "dev"
 
+# Habilitar análisis de imágenes únicamente para desarrollo local.
+$env:ANALYSIS_IMAGE_ENABLED = "true"
+
 Write-Host "Spring profile: dev"
 Write-Host ".env: loaded"
+Write-Host "Image analysis DEV: enabled"
 
 $aiEnabled = if ([string]::IsNullOrWhiteSpace($env:IDENTIPAT_AI_ENABLED)) {
     $true

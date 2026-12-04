@@ -22,7 +22,8 @@ public record AnalysisProperties(
         @NotNull Duration retryDelay,
         @Min(1) int aiMaxOutputTokens,
         @Valid @NotNull Pdf pdf,
-        @Valid @NotNull Audio audio) {
+        @Valid @NotNull Audio audio,
+        @Valid @NotNull Image image) {
 
     public AnalysisProperties {
         requirePositive(pollInterval, "pollInterval");
@@ -54,5 +55,14 @@ public record AnalysisProperties(
     public record Audio(
             @Min(1) long maxFileSizeBytes,
             @Min(1) int maxDurationSeconds) {
+    }
+
+    public record Image(boolean enabled, @Min(1) long maxFileSizeBytes,
+            @Min(1) long maxPixels, @NotNull Duration retention,
+            @NotNull Duration cleanupInterval) {
+        public Image {
+            requirePositive(retention, "image.retention");
+            requirePositive(cleanupInterval, "image.cleanupInterval");
+        }
     }
 }

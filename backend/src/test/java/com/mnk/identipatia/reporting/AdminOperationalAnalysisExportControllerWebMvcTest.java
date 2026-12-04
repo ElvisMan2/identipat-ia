@@ -171,7 +171,7 @@ class AdminOperationalAnalysisExportControllerWebMvcTest {
     void invalidDomainFiltersAndSortReturnControlledBadRequests() throws Exception {
         assertInvalidQuery("status", "UNKNOWN");
         assertInvalidQuery("origin", "CUSTOMER");
-        assertInvalidQuery("inputType", "IMAGE");
+        assertInvalidQuery("inputType", "UNKNOWN");
         assertInvalidQuery("sort", "password,asc");
         assertInvalidQuery("sort", "createdAt,up");
         assertInvalidQuery("sort", "createdAt");

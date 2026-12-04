@@ -53,6 +53,12 @@ app:
     audio:
       max-file-size-bytes: ${ANALYSIS_AUDIO_MAX_FILE_SIZE_BYTES:20971520}
       max-duration-seconds: ${ANALYSIS_AUDIO_MAX_DURATION_SECONDS:180}
+    image:
+      enabled: ${ANALYSIS_IMAGE_ENABLED:false}
+      max-file-size-bytes: ${ANALYSIS_IMAGE_MAX_FILE_SIZE_BYTES:5242880}
+      max-pixels: ${ANALYSIS_IMAGE_MAX_PIXELS:20000000}
+      retention: ${ANALYSIS_IMAGE_RETENTION:7d}
+      cleanup-interval: ${ANALYSIS_IMAGE_CLEANUP_INTERVAL:1h}
     admission:
       enabled: ${ANALYSIS_ADMISSION_ENABLED:true}
       standard-max-per-hour: ${ANALYSIS_STANDARD_MAX_PER_HOUR:3}
@@ -76,6 +82,7 @@ app:
     connect-timeout: ${PREPROCESSING_SERVICE_CONNECT_TIMEOUT:5s}
     pdf-timeout: ${PREPROCESSING_PDF_TIMEOUT:15s}
     audio-timeout: ${PREPROCESSING_AUDIO_TIMEOUT:300s}
+    image-timeout: ${PREPROCESSING_IMAGE_TIMEOUT:30s}
   jwt:
     secret: ${JWT_SECRET:identipat-dev-secret-key-change-me-32chars}
     expiration-ms: ${JWT_EXPIRATION_MS:3600000}

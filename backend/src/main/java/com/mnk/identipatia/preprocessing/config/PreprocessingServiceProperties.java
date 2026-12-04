@@ -13,5 +13,6 @@ public record PreprocessingServiceProperties(
         @NotNull URI baseUrl,
         @NotNull Duration connectTimeout,
         @NotNull Duration pdfTimeout,
-        @NotNull Duration audioTimeout) {
+        @NotNull Duration audioTimeout,
+        @NotNull Duration imageTimeout) {
 }

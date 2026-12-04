@@ -16,6 +16,21 @@ import static org.mockito.Mockito.mock;
 class AnalysisIdempotencyServiceTest {
 
     @Test
+    void imageFingerprintFramesDescriptionAndOriginalBytes() {
+        var properties = new AnalysisIdempotencyProperties(
+                false, 64, Duration.ofMinutes(10), Duration.ofHours(48), Duration.ofSeconds(5),
+                "test-idempotency-hmac-secret-at-least-32-bytes");
+        var service = new AnalysisIdempotencyService(mock(JdbcTemplate.class), properties);
+        byte[] original = {1, 2, 3};
+        String baseline = service.fingerprintImage("image/png", original, null);
+        assertThat(service.fingerprintImage("image/png", original, "")).isEqualTo(baseline);
+        assertThat(service.fingerprintImage("image/png", original, "   ")).isEqualTo(baseline);
+        assertThat(service.fingerprintImage("image/png", original, "contexto")).isNotEqualTo(baseline);
+        assertThat(service.fingerprintImage("image/png", new byte[] {1, 2, 4}, null)).isNotEqualTo(baseline);
+        assertThat(service.fingerprintImage("image/jpeg", original, null)).isNotEqualTo(baseline);
+    }
+
+    @Test
     void requiredCompatibilityFlagRejectsMissingHeaderWithStableCode() {
         var properties = new AnalysisIdempotencyProperties(
                 true, 64, Duration.ofMinutes(10), Duration.ofHours(48), Duration.ofSeconds(5),

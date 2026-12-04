@@ -38,6 +38,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Locale;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
@@ -46,6 +47,7 @@ public class AnalysisApplicationService {
     private static final String PUBLIC_TEMPORARY_CODE = "ANALYSIS_TEMPORARILY_UNAVAILABLE";
     private static final String PUBLIC_TEMPORARY_MESSAGE = "No fue posible completar el análisis en este momento.";
     private static final byte[] PDF_SIGNATURE = {'%', 'P', 'D', 'F', '-'};
+    private static final byte[] PNG_SIGNATURE = {(byte) 0x89, 'P', 'N', 'G', 13, 10, 26, 10};
     private static final Set<String> SUPPORTED_AUDIO_MEDIA_TYPES = Set.of(
             "audio/webm",
             "audio/mpeg",
@@ -69,6 +71,7 @@ public class AnalysisApplicationService {
     private final PreprocessingServiceClient preprocessingClient;
     private final AnalysisAdmissionService admissionService;
     private final AnalysisIdempotencyService idempotencyService;
+    private final ImagePreparationPort imagePreparationPort;
 
     public AnalysisApplicationService(
             AnalysisRepository analysisRepository,
@@ -80,7 +83,8 @@ public class AnalysisApplicationService {
             ObjectMapper objectMapper,
             PreprocessingServiceClient preprocessingClient,
             AnalysisAdmissionService admissionService,
-            AnalysisIdempotencyService idempotencyService) {
+            AnalysisIdempotencyService idempotencyService,
+            ImagePreparationPort imagePreparationPort) {
         this.analysisRepository = analysisRepository;
         this.resultRepository = resultRepository;
         this.termsAcceptanceService = termsAcceptanceService;
@@ -91,6 +95,7 @@ public class AnalysisApplicationService {
         this.preprocessingClient = preprocessingClient;
         this.admissionService = admissionService;
         this.idempotencyService = idempotencyService;
+        this.imagePreparationPort = imagePreparationPort;
     }
 
     public AnalysisCreatedResponse createText(AnalysisAccessContext access, String originalText) {
@@ -177,6 +182,172 @@ public class AnalysisApplicationService {
 
     public AnalysisCreatedResponse createAudio(AnalysisAccessContext access, MultipartFile file) {
         return createAudio(access, file, null);
+    }
+
+    public AnalysisCreatedResponse createImage(AnalysisAccessContext access, MultipartFile file,
+            String description, String idempotencyKey) {
+        return createImage(access, file == null ? List.of() : List.of(file), description, idempotencyKey);
+    }
+
+    public AnalysisCreatedResponse createImage(AnalysisAccessContext access, List<MultipartFile> files,
+            String description, String idempotencyKey) {
+        UserTermsAcceptance acceptance = access.mode() == AnalysisAccessContext.Mode.STANDARD_SESSION
+                ? termsAcceptanceService.requireCurrentAcceptance(access.user().getUserId()) : null;
+        ensureImageAvailable();
+        if (files == null || files.size() != 1) {
+            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_IMAGE",
+                    "Exactly one image file is required");
+        }
+        MultipartFile file = files.getFirst();
+        ValidatedImage original = validateAndReadImage(file);
+        String processedDescription = TextNormalizer.normalize(description);
+        if (processedDescription != null && processedDescription.codePointCount(0, processedDescription.length()) > 20_000) {
+            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_IMAGE_DESCRIPTION",
+                    "Image description exceeds the configured limit");
+        }
+        if (processedDescription != null && processedDescription.isBlank()) {
+            processedDescription = null;
+        }
+        AnalysisIdempotencyService.Claim claim = idempotencyService.claimOrReplay(
+                access, idempotencyKey, AnalysisInputType.IMAGE,
+                idempotencyService.fingerprintImage(original.mediaType(), original.bytes(), processedDescription));
+        if (claim.replayed()) {
+            return claim.replay();
+        }
+        AnalysisAdmissionService.Reservation reservation = null;
+        try {
+            reservation = admissionService.reserve(access, AnalysisInputType.IMAGE);
+            ImagePreparationPort.PreparedImage prepared;
+            try {
+                prepared = imagePreparationPort.prepare(original.bytes().clone(), original.mediaType());
+            } catch (ImagePreparationException exception) {
+                throw mapImagePreparationError(exception.reason());
+            } catch (RuntimeException exception) {
+                throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "PREPROCESSING_SERVICE_UNAVAILABLE",
+                        "Image preprocessing is temporarily unavailable");
+            }
+            validatePreparedImage(prepared);
+            byte[] normalizedBytes = prepared.content();
+            String normalizedHash = sha256(normalizedBytes);
+            String originalHash = sha256(original.bytes());
+            ObjectNode metadata = objectMapper.createObjectNode();
+            metadata.put("mediaType", prepared.mediaType());
+            metadata.put("sizeBytes", normalizedBytes.length);
+            metadata.put("sha256", normalizedHash);
+            metadata.put("originalMediaType", original.mediaType());
+            metadata.put("originalSizeBytes", original.bytes().length);
+            metadata.put("originalSha256", originalHash);
+            metadata.put("width", prepared.width());
+            metadata.put("height", prepared.height());
+            metadata.put("normalizationVersion", prepared.normalizationVersion());
+            return admissionService.confirm(reservation, claim, access, AnalysisInputType.IMAGE,
+                    processedDescription == null ? null : description, processedDescription,
+                    metadata, acceptance, null,
+                    new AnalysisCreationPersistenceService.ImageDocumentPayload(normalizedBytes,
+                            prepared.mediaType(), normalizedHash, originalHash, original.bytes().length,
+                            prepared.width(), prepared.height(), prepared.normalizationVersion()));
+        } catch (RuntimeException exception) {
+            releaseFailedAttempt(reservation, claim);
+            throw exception;
+        }
+    }
+
+    private void ensureImageAvailable() {
+        GenerativeAiProvider activeProvider = provider.getIfUnique();
+        if (!analysisProperties.image().enabled() || !imagePreparationPort.available()
+                || !aiProperties.enabled() || activeProvider == null
+                || !activeProvider.supportsAttachment("image/jpeg")
+                || !activeProvider.supportsAttachment("image/png")) {
+            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "IMAGE_ANALYSIS_UNAVAILABLE",
+                    "Image analysis is temporarily unavailable");
+        }
+    }
+
+    private ValidatedImage validateAndReadImage(MultipartFile file) {
+        if (file == null || file.isEmpty()) {
+            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_IMAGE", "A non-empty image is required");
+        }
+        String mediaType = normalizeMediaType(file.getContentType());
+        if (!"image/jpeg".equals(mediaType) && !"image/png".equals(mediaType)) {
+            throw new ApiException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_IMAGE_MEDIA_TYPE",
+                    "Only JPEG and PNG images are supported");
+        }
+        if (file.getSize() > analysisProperties.image().maxFileSizeBytes()) {
+            throw imageTooLarge();
+        }
+        try {
+            byte[] bytes = file.getBytes();
+            if (bytes.length > analysisProperties.image().maxFileSizeBytes()) {
+                throw imageTooLarge();
+            }
+            if (!validImageSignature(bytes, mediaType)) {
+                throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_IMAGE",
+                        "The image signature does not match its media type");
+            }
+            return new ValidatedImage(bytes, mediaType);
+        } catch (IOException exception) {
+            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_IMAGE", "The image could not be read");
+        }
+    }
+
+    private void validatePreparedImage(ImagePreparationPort.PreparedImage prepared) {
+        if (prepared == null || prepared.content() == null || prepared.content().length == 0
+                || prepared.normalizationVersion() == null || prepared.normalizationVersion().isBlank()
+                || !prepared.normalizationVersion().matches("[A-Za-z0-9._-]{1,32}")) {
+            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_IMAGE",
+                    "The image could not be prepared");
+        }
+        if (!"image/jpeg".equals(prepared.mediaType()) && !"image/png".equals(prepared.mediaType())) {
+            throw new ApiException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_IMAGE_MEDIA_TYPE",
+                    "The prepared image media type is unsupported");
+        }
+        if (prepared.content().length > analysisProperties.image().maxFileSizeBytes()) {
+            throw imageTooLarge();
+        }
+        if (!validImageSignature(prepared.content(), prepared.mediaType())) {
+            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_IMAGE",
+                    "The prepared image signature is invalid");
+        }
+        if (prepared.width() <= 0 || prepared.height() <= 0
+                || (long) prepared.width() * prepared.height() > analysisProperties.image().maxPixels()) {
+            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "IMAGE_DIMENSION_LIMIT_EXCEEDED",
+                    "The image exceeds the configured dimension limit");
+        }
+    }
+
+    private static boolean validImageSignature(byte[] bytes, String mediaType) {
+        if ("image/jpeg".equals(mediaType)) {
+            return bytes.length >= 3 && (bytes[0] & 0xff) == 0xff
+                    && (bytes[1] & 0xff) == 0xd8 && (bytes[2] & 0xff) == 0xff;
+        }
+        if (!"image/png".equals(mediaType) || bytes.length < PNG_SIGNATURE.length) {
+            return false;
+        }
+        for (int index = 0; index < PNG_SIGNATURE.length; index++) {
+            if (bytes[index] != PNG_SIGNATURE[index]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static ApiException imageTooLarge() {
+        return new ApiException(HttpStatus.PAYLOAD_TOO_LARGE, "IMAGE_TOO_LARGE",
+                "The image exceeds the configured size limit");
+    }
+
+    private static ApiException mapImagePreparationError(ImagePreparationException.Reason reason) {
+        return switch (reason) {
+            case INVALID_IMAGE -> new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_IMAGE",
+                    "The image could not be decoded");
+            case IMAGE_TOO_LARGE -> imageTooLarge();
+            case IMAGE_DIMENSION_LIMIT_EXCEEDED -> new ApiException(HttpStatus.UNPROCESSABLE_ENTITY,
+                    "IMAGE_DIMENSION_LIMIT_EXCEEDED", "The image exceeds the configured dimension limit");
+            case UNSUPPORTED_IMAGE_MEDIA_TYPE -> new ApiException(HttpStatus.UNSUPPORTED_MEDIA_TYPE,
+                    "UNSUPPORTED_IMAGE_MEDIA_TYPE", "The image media type is unsupported");
+            case UNAVAILABLE -> new ApiException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "PREPROCESSING_SERVICE_UNAVAILABLE", "Image preprocessing is temporarily unavailable");
+        };
     }
 
     public AnalysisCreatedResponse createAudio(
@@ -453,11 +624,16 @@ public class AnalysisApplicationService {
                     "ANALYSIS_CONFIGURATION_ERROR", "El análisis no está disponible por un problema de configuración.");
             case PDF_DOCUMENT_UNAVAILABLE -> new AnalysisFailureResponse(
                     "ANALYSIS_DOCUMENT_UNAVAILABLE", "El documento PDF original no está disponible para el análisis.");
+            case IMAGE_DOCUMENT_UNAVAILABLE -> new AnalysisFailureResponse(
+                    "ANALYSIS_DOCUMENT_UNAVAILABLE", "El documento no está disponible para el análisis.");
             case WORKER_PROCESSING_ERROR -> new AnalysisFailureResponse(
                     "ANALYSIS_INTERNAL_ERROR", PUBLIC_TEMPORARY_MESSAGE);
         };
     }
 
     private record ValidatedAudio(byte[] bytes, String mediaType) {
+    }
+
+    private record ValidatedImage(byte[] bytes, String mediaType) {
     }
 }

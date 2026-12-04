@@ -63,7 +63,7 @@ class OperationalAnalysisListCriteriaTest {
         assertInvalidQuery(() -> criteria(0, 101, null, null, null, null, null, null, null));
         assertInvalidQuery(() -> criteria(0, 20, null, null, null, "unknown", null, null, null));
         assertInvalidQuery(() -> criteria(0, 20, null, null, null, null, "customer", null, null));
-        assertInvalidQuery(() -> criteria(0, 20, null, null, null, null, null, "image", null));
+        assertInvalidQuery(() -> criteria(0, 20, null, null, null, null, null, "unknown", null));
         assertInvalidQuery(() -> criteria(0, 20, null, null, null, null, null, null, "password,asc"));
         assertInvalidQuery(() -> criteria(0, 20, null, null, null, null, null, null, "createdAt,up"));
         assertInvalidQuery(() -> criteria(0, 20, null, null, null, null, null, null, "createdAt"));
