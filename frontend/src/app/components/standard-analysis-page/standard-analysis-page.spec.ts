@@ -55,6 +55,38 @@ describe('StandardAnalysisPageComponent', () => {
     expect(submit).toHaveBeenCalledTimes(1);
   });
 
+  it('shows the 20-word image description error below the textarea instead of submitting', () => {
+    TestBed.configureTestingModule({
+      imports: [StandardAnalysisPageComponent],
+      providers: [provideZonelessChangeDetection()]
+    });
+    const fixture = TestBed.createComponent(StandardAnalysisPageComponent);
+    const component = fixture.componentInstance;
+    const nineteenWords = new Array(19).fill('palabra').join(' ');
+    component.analysisForm = new FormGroup({
+      description: new FormControl(nineteenWords, [Validators.required])
+    });
+    fixture.componentRef.setInput('selectedImage', new File(['image'], 'creation.png', { type: 'image/png' }));
+    fixture.detectChanges();
+
+    const submit = jasmine.createSpy('submit');
+    component.submitAnalysis.subscribe(submit);
+    (fixture.nativeElement.querySelector('form') as HTMLFormElement).dispatchEvent(new Event('submit'));
+    fixture.detectChanges();
+
+    const warning = fixture.nativeElement.querySelector('.image-textarea-container .field-error');
+    expect(warning?.textContent).toContain('al menos 20 palabras');
+    expect(fixture.nativeElement.querySelector('.pdf-limit-modal')).toBeNull();
+    expect(submit).not.toHaveBeenCalled();
+
+    component.analysisForm.controls['description'].setValue(`${nineteenWords} veinte`);
+    (fixture.nativeElement.querySelector('form') as HTMLFormElement).dispatchEvent(new Event('submit'));
+    expect(fixture.nativeElement.querySelector('.image-textarea-container .field-error')).toBeNull();
+    expect(submit).toHaveBeenCalledTimes(1);
+
+    fixture.destroy();
+  });
+
   it('resolves the interior banner relative to the deployed application base', () => {
     TestBed.configureTestingModule({
       imports: [StandardAnalysisPageComponent],

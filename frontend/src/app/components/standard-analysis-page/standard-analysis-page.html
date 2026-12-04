@@ -74,7 +74,7 @@
       <p>Describe tu creación con el mayor detalle posible. Esta información será la base para orientarte sobre sus alternativas de protección.</p>
     </div>
 
-    <form [formGroup]="analysisForm" (ngSubmit)="submitAnalysis.emit()" class="analysis-form">
+    <form [formGroup]="analysisForm" (ngSubmit)="onAnalysisSubmit()" class="analysis-form">
       <label for="description">Descripción de la creación</label>
       <div class="pdf-drop-zone" [class.drag-over]="pdfDragOver" (dragenter)="onPdfDragEnter($event)" (dragover)="onPdfDragOver($event)" (dragleave)="onPdfDragLeave($event)" (drop)="onPdfDrop($event)">
         @if (selectedImage; as image) {
@@ -84,6 +84,9 @@
               <img [src]="imagePreviewUrl" alt="Vista previa de la imagen adjunta" />
             </div>
             <textarea id="description" formControlName="description" rows="10" placeholder="Describa su creación con al menos 20 palabras..."></textarea>
+            @if (imageDescriptionValidationAttempted && imageDescriptionWordCount < 20) {
+              <p class="field-error" role="alert">Cuando adjuntas una imagen, la descripción debe tener al menos 20 palabras.</p>
+            }
           </div>
         } @else if (selectedPdf; as pdf) {
           <div class="pdf-selection" role="status" aria-label="Archivo PDF seleccionado" style="height: 188px; position: relative; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 5px;">

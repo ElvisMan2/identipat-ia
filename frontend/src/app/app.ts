@@ -2233,7 +2233,7 @@ export class App {
     if (selectedImage) {
       const description = this.analysisForm.controls.description.value.trim();
       if (description.split(/\s+/).filter(Boolean).length < 20) {
-        this.imageErrorMessage.set('Cuando adjuntas una imagen, la descripción debe tener al menos 20 palabras.');
+        this.analysisMessage.set('Cuando adjuntas una imagen, la descripción debe tener al menos 20 palabras.');
         return;
       }
     } else if (!selectedPdf && !selectedAudio && this.analysisForm.invalid) {
