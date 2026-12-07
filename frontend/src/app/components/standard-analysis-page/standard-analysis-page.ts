@@ -40,7 +40,6 @@ export class StandardAnalysisPageComponent implements OnChanges, OnDestroy {
 
   pdfDragOver = false;
   curiosityFadeIn = false;
-  imageDescriptionValidationAttempted = false;
   readonly curiosities = [
     'La primera patente concedida en el Perú data de 1837 y fue otorgada a Carmen Noriega por una máquina para moler chocolate.',
     'El registro de diseño industrial permite proteger las características estéticas de los productos',
@@ -62,7 +61,6 @@ export class StandardAnalysisPageComponent implements OnChanges, OnDestroy {
 
   ngOnChanges(changes: SimpleChanges): void {
     if (changes['selectedImage']) {
-      this.imageDescriptionValidationAttempted = false;
       if (this.imagePreviewUrl) URL.revokeObjectURL(this.imagePreviewUrl);
       this.imagePreviewUrl = this.selectedImage ? URL.createObjectURL(this.selectedImage) : '';
       if (this.selectedImage) {
@@ -105,14 +103,7 @@ export class StandardAnalysisPageComponent implements OnChanges, OnDestroy {
     }
   }
 
-  get imageDescriptionWordCount(): number {
-    const description = String(this.analysisForm?.controls['description']?.value ?? '').trim();
-    return description ? description.split(/\s+/).filter(Boolean).length : 0;
-  }
-
   onAnalysisSubmit(): void {
-    this.imageDescriptionValidationAttempted = true;
-    if (this.selectedImage && this.imageDescriptionWordCount < 20) return;
     this.submitAnalysis.emit();
   }
 

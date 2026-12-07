@@ -55,16 +55,15 @@ describe('StandardAnalysisPageComponent', () => {
     expect(submit).toHaveBeenCalledTimes(1);
   });
 
-  it('shows the 20-word image description error below the textarea instead of submitting', () => {
+  it('allows submitting an image without a description', () => {
     TestBed.configureTestingModule({
       imports: [StandardAnalysisPageComponent],
       providers: [provideZonelessChangeDetection()]
     });
     const fixture = TestBed.createComponent(StandardAnalysisPageComponent);
     const component = fixture.componentInstance;
-    const nineteenWords = new Array(19).fill('palabra').join(' ');
     component.analysisForm = new FormGroup({
-      description: new FormControl(nineteenWords, [Validators.required])
+      description: new FormControl('', [Validators.required])
     });
     fixture.componentRef.setInput('selectedImage', new File(['image'], 'creation.png', { type: 'image/png' }));
     fixture.detectChanges();
@@ -74,16 +73,9 @@ describe('StandardAnalysisPageComponent', () => {
     (fixture.nativeElement.querySelector('form') as HTMLFormElement).dispatchEvent(new Event('submit'));
     fixture.detectChanges();
 
-    const warning = fixture.nativeElement.querySelector('.image-textarea-container .field-error');
-    expect(warning?.textContent).toContain('al menos 20 palabras');
-    expect(fixture.nativeElement.querySelector('.pdf-limit-modal')).toBeNull();
-    expect(submit).not.toHaveBeenCalled();
-
-    component.analysisForm.controls['description'].setValue(`${nineteenWords} veinte`);
-    (fixture.nativeElement.querySelector('form') as HTMLFormElement).dispatchEvent(new Event('submit'));
-    fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('.image-textarea-container .field-error')).toBeNull();
     expect(submit).toHaveBeenCalledTimes(1);
+    expect(fixture.nativeElement.querySelector('#description').getAttribute('placeholder'))
+      .toBe('Escribe aquí la descripción de tu creación ...');
 
     fixture.destroy();
   });
@@ -102,10 +94,9 @@ describe('StandardAnalysisPageComponent', () => {
 
     const image = new File(['image'], 'snipping-tool.png', { type: 'image/png' });
     const getAsFile = jasmine.createSpy('getAsFile').and.returnValue(image);
-    const paste = new ClipboardEvent('paste', {
-      clipboardData: {
-        items: [{ kind: 'file', type: 'image/png', getAsFile }]
-      } as unknown as DataTransfer
+    const paste = new Event('paste', { cancelable: true }) as ClipboardEvent;
+    Object.defineProperty(paste, 'clipboardData', {
+      value: { items: [{ kind: 'file', type: 'image/png', getAsFile }] }
     });
     const dropped = jasmine.createSpy('dropped');
     component.imageDropped.subscribe(dropped);

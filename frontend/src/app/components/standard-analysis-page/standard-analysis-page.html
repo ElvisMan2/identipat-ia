@@ -83,10 +83,7 @@
               <button type="button" aria-label="Quitar imagen" title="Quitar imagen" (click)="removeImage.emit()"><img src="close.png" alt="" /></button>
               <img [src]="imagePreviewUrl" alt="Vista previa de la imagen adjunta" />
             </div>
-            <textarea id="description" formControlName="description" rows="10" placeholder="Describa su creación con al menos 20 palabras..."></textarea>
-            @if (imageDescriptionValidationAttempted && imageDescriptionWordCount < 20) {
-              <p class="field-error" role="alert">Cuando adjuntas una imagen, la descripción debe tener al menos 20 palabras.</p>
-            }
+            <textarea id="description" formControlName="description" rows="10" placeholder="Escribe aquí la descripción de tu creación ..."></textarea>
           </div>
         } @else if (selectedPdf; as pdf) {
           <div class="pdf-selection" role="status" aria-label="Archivo PDF seleccionado" style="height: 188px; position: relative; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 5px;">
