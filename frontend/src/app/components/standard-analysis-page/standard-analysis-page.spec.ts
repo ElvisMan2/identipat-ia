@@ -81,6 +81,7 @@ describe('StandardAnalysisPageComponent', () => {
 
     component.analysisForm.controls['description'].setValue(`${nineteenWords} veinte`);
     (fixture.nativeElement.querySelector('form') as HTMLFormElement).dispatchEvent(new Event('submit'));
+    fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.image-textarea-container .field-error')).toBeNull();
     expect(submit).toHaveBeenCalledTimes(1);
 

@@ -21,6 +21,12 @@ function createAppWithBackendAnalysis() {
   return fixture;
 }
 
+function validAnalysisDescription(prefix: string, minimumWords = 50): string {
+  const words = prefix.trim().split(/\s+/).filter(Boolean);
+  const filler = Array.from({ length: Math.max(0, minimumWords - words.length) }, (_, i) => `detalle${i + 1}`);
+  return [...words, ...filler].join(' ');
+}
+
 async function waitForEditorsToBeReady(fixture: ComponentFixture<App>): Promise<void> {
   const readyEvents = fixture.debugElement
     .queryAll(By.directive(CKEditorComponent))
@@ -1310,7 +1316,7 @@ describe('App', () => {
     const httpTesting = TestBed.inject(HttpTestingController);
     app.standardAccessState.set('READY');
     app.view.set('standard-analysis');
-    app.analysisForm.setValue({ description: 'Descripción suficientemente extensa para analizar' });
+    app.analysisForm.setValue({ description: validAnalysisDescription('Descripción suficientemente extensa para analizar') });
 
     app.submitAnalysis();
     httpTesting.expectOne(`${environment.apiBaseUrl}/standard-session/csrf`).flush({ token: 'csrf', headerName: 'X-XSRF-TOKEN' });
@@ -1342,7 +1348,7 @@ describe('App', () => {
     const httpTesting = TestBed.inject(HttpTestingController);
     app.standardAccessState.set('READY');
     app.view.set('standard-analysis');
-    app.analysisForm.setValue({ description: 'Descripción inicial suficientemente extensa para analizar' });
+    app.analysisForm.setValue({ description: validAnalysisDescription('Descripción inicial suficientemente extensa para analizar') });
 
     app.submitAnalysis();
     httpTesting.expectOne(`${environment.apiBaseUrl}/standard-session/csrf`).flush({
@@ -1359,7 +1365,7 @@ describe('App', () => {
     expect(retry.request.headers.get('Idempotency-Key')).toBe(firstKey);
     retry.error(new ProgressEvent('network error'));
 
-    app.analysisForm.setValue({ description: 'Descripción modificada suficientemente extensa para analizar' });
+    app.analysisForm.setValue({ description: validAnalysisDescription('Descripción modificada suficientemente extensa para analizar') });
     app.submitAnalysis();
     const changed = httpTesting.expectOne(`${environment.apiBaseUrl}/analyses/text`);
     expect(changed.request.headers.get('Idempotency-Key')).not.toBe(firstKey);
@@ -1369,13 +1375,57 @@ describe('App', () => {
     });
   });
 
+  it('should reuse an IMAGE idempotency key after network uncertainty and replace it when only the description changes', () => {
+    const fixture = createAppWithBackendAnalysis();
+    const app = fixture.componentInstance;
+    const httpTesting = TestBed.inject(HttpTestingController);
+    const image = new File(['image'], 'creation.png', { type: 'image/png' });
+    const initialDescription = validAnalysisDescription('Descripción inicial de la imagen', 20);
+    const changedDescription = validAnalysisDescription('Descripción modificada de la imagen', 20);
+    app.standardAccessState.set('READY');
+    app.view.set('standard-analysis');
+    app.onImageDropped(image);
+    app.analysisForm.setValue({ description: initialDescription });
+
+    app.submitAnalysis();
+    const csrf = httpTesting.expectOne(`${environment.apiBaseUrl}/standard-session/csrf`);
+    expect(csrf.request.withCredentials).toBeTrue();
+    csrf.flush({ token: 'csrf', headerName: 'X-XSRF-TOKEN' });
+    const first = httpTesting.expectOne(`${environment.apiBaseUrl}/analyses/image`);
+    const firstKey = first.request.headers.get('Idempotency-Key');
+    expect(firstKey).toMatch(/^[0-9a-f-]{36}$/);
+    expect(first.request.withCredentials).toBeTrue();
+    expect((first.request.body as FormData).get('file')).toEqual(jasmine.objectContaining({
+      name: image.name, size: image.size, type: image.type
+    }));
+    expect((first.request.body as FormData).get('description')).toBe(initialDescription);
+    first.error(new ProgressEvent('network error'));
+
+    app.submitAnalysis();
+    const retry = httpTesting.expectOne(`${environment.apiBaseUrl}/analyses/image`);
+    expect(retry.request.headers.get('Idempotency-Key')).toBe(firstKey);
+    retry.error(new ProgressEvent('network error'));
+
+    app.analysisForm.setValue({ description: changedDescription });
+    app.submitAnalysis();
+    const changed = httpTesting.expectOne(`${environment.apiBaseUrl}/analyses/image`);
+    expect(app.selectedImage()).toBe(image);
+    expect(changed.request.headers.get('Idempotency-Key')).not.toBe(firstKey);
+    expect((changed.request.body as FormData).get('file')).toEqual(jasmine.objectContaining({
+      name: image.name, size: image.size, type: image.type
+    }));
+    expect((changed.request.body as FormData).get('description')).toBe(changedDescription);
+    changed.error(new ProgressEvent('network error'));
+    httpTesting.verify();
+  });
+
   it('should resume polling the accepted analysis instead of posting another request', () => {
     const fixture = createAppWithBackendAnalysis();
     const app = fixture.componentInstance;
     const httpTesting = TestBed.inject(HttpTestingController);
     app.standardAccessState.set('READY');
     app.view.set('standard-analysis');
-    app.analysisForm.setValue({ description: 'Descripción suficientemente extensa para reanudar seguimiento' });
+    app.analysisForm.setValue({ description: validAnalysisDescription('Descripción suficientemente extensa para reanudar seguimiento') });
 
     app.submitAnalysis();
     httpTesting.expectOne(`${environment.apiBaseUrl}/standard-session/csrf`).flush({
@@ -1404,7 +1454,7 @@ describe('App', () => {
     const httpTesting = TestBed.inject(HttpTestingController);
     app.standardAccessState.set('READY');
     app.view.set('standard-analysis');
-    app.analysisForm.setValue({ description: 'Descripción original suficientemente extensa para seguimiento' });
+    app.analysisForm.setValue({ description: validAnalysisDescription('Descripción original suficientemente extensa para seguimiento') });
 
     app.submitAnalysis();
     httpTesting.expectOne(`${environment.apiBaseUrl}/standard-session/csrf`).flush({
@@ -1426,7 +1476,7 @@ describe('App', () => {
     expect(submitButton()?.textContent).toContain('Reanudar seguimiento');
 
     app.analysisForm.controls.description.setValue(
-      'Descripción modificada suficientemente extensa que constituye otra intención'
+      validAnalysisDescription('Descripción modificada suficientemente extensa que constituye otra intención')
     );
     fixture.detectChanges();
 
@@ -1450,7 +1500,7 @@ describe('App', () => {
     const httpTesting = TestBed.inject(HttpTestingController);
     app.standardAccessState.set('READY');
     app.view.set('standard-analysis');
-    app.analysisForm.setValue({ description: 'Descripción suficientemente extensa para probar límites' });
+    app.analysisForm.setValue({ description: validAnalysisDescription('Descripción suficientemente extensa para probar límites') });
 
     app.submitAnalysis();
     httpTesting.expectOne(`${environment.apiBaseUrl}/standard-session/csrf`).flush({
@@ -1483,7 +1533,7 @@ describe('App', () => {
     const httpTesting = TestBed.inject(HttpTestingController);
     app.standardAccessState.set('READY');
     app.view.set('standard-analysis');
-    app.analysisForm.setValue({ description: 'Primera descripción suficientemente extensa para analizar' });
+    app.analysisForm.setValue({ description: validAnalysisDescription('Primera descripción suficientemente extensa para analizar') });
 
     app.submitAnalysis();
     app.submitAnalysis();
@@ -1498,7 +1548,7 @@ describe('App', () => {
     });
 
     app.startNewAnalysis();
-    app.analysisForm.setValue({ description: 'Segunda descripción suficientemente extensa para analizar' });
+    app.analysisForm.setValue({ description: validAnalysisDescription('Segunda descripción suficientemente extensa para analizar') });
     app.submitAnalysis();
     httpTesting.expectOne(`${environment.apiBaseUrl}/analyses/text`).flush({
       analysisId: 'analysis-2', status: 'RECEIVED', createdAt: ''
@@ -1517,7 +1567,7 @@ describe('App', () => {
     const httpTesting = TestBed.inject(HttpTestingController);
     app.standardAccessState.set('READY');
     app.view.set('standard-analysis');
-    app.analysisForm.setValue({ description: 'Descripción suficientemente extensa para analizar' });
+    app.analysisForm.setValue({ description: validAnalysisDescription('Descripción suficientemente extensa para analizar') });
 
     app.submitAnalysis();
     httpTesting.expectOne(`${environment.apiBaseUrl}/standard-session/csrf`).flush({
