@@ -176,4 +176,14 @@ export class StandardAnalysisPageComponent implements OnChanges, OnDestroy {
       else this.pdfDropped.emit(file);
     }
   }
+
+  onPaste(event: ClipboardEvent): void {
+    const items = Array.from(event.clipboardData?.items ?? []);
+    const imageItem = items.find(item => item.kind === 'file' && item.type.startsWith('image/'));
+    const file = imageItem?.getAsFile();
+    if (!file) return;
+
+    event.preventDefault();
+    this.imageDropped.emit(file);
+  }
 }

@@ -88,6 +88,34 @@ describe('StandardAnalysisPageComponent', () => {
     fixture.destroy();
   });
 
+  it('emits an image pasted from the clipboard', () => {
+    TestBed.configureTestingModule({
+      imports: [StandardAnalysisPageComponent],
+      providers: [provideZonelessChangeDetection()]
+    });
+    const fixture = TestBed.createComponent(StandardAnalysisPageComponent);
+    const component = fixture.componentInstance;
+    component.analysisForm = new FormGroup({
+      description: new FormControl('', [Validators.required])
+    });
+    fixture.detectChanges();
+
+    const image = new File(['image'], 'snipping-tool.png', { type: 'image/png' });
+    const getAsFile = jasmine.createSpy('getAsFile').and.returnValue(image);
+    const paste = new ClipboardEvent('paste', {
+      clipboardData: {
+        items: [{ kind: 'file', type: 'image/png', getAsFile }]
+      } as unknown as DataTransfer
+    });
+    const dropped = jasmine.createSpy('dropped');
+    component.imageDropped.subscribe(dropped);
+
+    fixture.nativeElement.querySelector('.pdf-drop-zone').dispatchEvent(paste);
+
+    expect(paste.defaultPrevented).toBeTrue();
+    expect(dropped).toHaveBeenCalledWith(image);
+  });
+
   it('resolves the interior banner relative to the deployed application base', () => {
     TestBed.configureTestingModule({
       imports: [StandardAnalysisPageComponent],

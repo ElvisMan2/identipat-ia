@@ -76,7 +76,7 @@
 
     <form [formGroup]="analysisForm" (ngSubmit)="onAnalysisSubmit()" class="analysis-form">
       <label for="description">Descripción de la creación</label>
-      <div class="pdf-drop-zone" [class.drag-over]="pdfDragOver" (dragenter)="onPdfDragEnter($event)" (dragover)="onPdfDragOver($event)" (dragleave)="onPdfDragLeave($event)" (drop)="onPdfDrop($event)">
+      <div class="pdf-drop-zone" [class.drag-over]="pdfDragOver" (dragenter)="onPdfDragEnter($event)" (dragover)="onPdfDragOver($event)" (dragleave)="onPdfDragLeave($event)" (drop)="onPdfDrop($event)" (paste)="onPaste($event)">
         @if (selectedImage; as image) {
           <div class="image-textarea-container">
             <div class="image-selection" role="status" aria-label="Imagen seleccionada">
@@ -102,7 +102,7 @@
           </div>
         } @else {
           <textarea id="description" formControlName="description" rows="10" placeholder="Escribe aquí la descripción de tu creación..."></textarea>
-          <p class="drop-hint">También puedes arrastrar un archivo PDF o una imagen JPG/PNG aquí.</p>
+          <p class="drop-hint">También puedes arrastrar un archivo PDF o una imagen JPG/PNG aquí, o pegar una imagen desde el portapapeles.</p>
         }
       </div>
       @if (!selectedImage && !selectedPdf && !selectedAudio && analysisForm.controls['description']?.touched && analysisForm.controls['description']?.invalid) {
