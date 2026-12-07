@@ -93,10 +93,15 @@ describe('StandardAnalysisPageComponent', () => {
     fixture.detectChanges();
 
     const submit = jasmine.createSpy('submit');
-    component.submitAnalysis.subscribe(submit);
+    let submittedDescription: unknown;
+    component.submitAnalysis.subscribe(() => {
+      submittedDescription = description.value;
+      submit();
+    });
     (fixture.nativeElement.querySelector('form') as HTMLFormElement).dispatchEvent(new Event('submit'));
 
-    expect(description.value).toBe('quiero proteger la propiedad intelectual del elemento gráfico de la imagen y de existir texto en la imagen considerarlo también en el análisis');
+    expect(submittedDescription).toBe('quiero proteger la propiedad intelectual del elemento gráfico de la imagen y de existir texto en la imagen considerarlo también en el análisis');
+    expect(description.value).toBe('   ');
     expect(submit).toHaveBeenCalledTimes(1);
 
     description.setValue('Descripción proporcionada por el usuario');

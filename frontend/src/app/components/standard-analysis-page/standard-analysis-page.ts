@@ -106,10 +106,16 @@ export class StandardAnalysisPageComponent implements OnChanges, OnDestroy {
 
   onAnalysisSubmit(): void {
     const descriptionControl = this.analysisForm?.controls['description'];
-    if (this.selectedImage && descriptionControl && !String(descriptionControl.value ?? '').trim()) {
+    const description = descriptionControl?.value;
+    const shouldUseDefaultDescription = this.selectedImage && descriptionControl && !String(description ?? '').trim();
+    if (shouldUseDefaultDescription) {
       descriptionControl.setValue(this.defaultImageDescription);
     }
-    this.submitAnalysis.emit();
+    try {
+      this.submitAnalysis.emit();
+    } finally {
+      if (shouldUseDefaultDescription) descriptionControl.setValue(description);
+    }
   }
 
   @Output() exit = new EventEmitter<void>();
