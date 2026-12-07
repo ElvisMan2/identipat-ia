@@ -80,6 +80,33 @@ describe('StandardAnalysisPageComponent', () => {
     fixture.destroy();
   });
 
+  it('uses the default image description only when the description is empty', () => {
+    TestBed.configureTestingModule({
+      imports: [StandardAnalysisPageComponent],
+      providers: [provideZonelessChangeDetection()]
+    });
+    const fixture = TestBed.createComponent(StandardAnalysisPageComponent);
+    const component = fixture.componentInstance;
+    const description = new FormControl('   ', [Validators.required]);
+    component.analysisForm = new FormGroup({ description });
+    fixture.componentRef.setInput('selectedImage', new File(['image'], 'creation.png', { type: 'image/png' }));
+    fixture.detectChanges();
+
+    const submit = jasmine.createSpy('submit');
+    component.submitAnalysis.subscribe(submit);
+    (fixture.nativeElement.querySelector('form') as HTMLFormElement).dispatchEvent(new Event('submit'));
+
+    expect(description.value).toBe('quiero proteger la propiedad intelectual del elemento gráfico de la imagen y de existir texto en la imagen considerarlo también en el análisis');
+    expect(submit).toHaveBeenCalledTimes(1);
+
+    description.setValue('Descripción proporcionada por el usuario');
+    (fixture.nativeElement.querySelector('form') as HTMLFormElement).dispatchEvent(new Event('submit'));
+    expect(description.value).toBe('Descripción proporcionada por el usuario');
+    expect(submit).toHaveBeenCalledTimes(2);
+
+    fixture.destroy();
+  });
+
   it('emits an image pasted from the clipboard', () => {
     TestBed.configureTestingModule({
       imports: [StandardAnalysisPageComponent],

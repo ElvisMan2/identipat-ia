@@ -13,6 +13,7 @@ import { TrustFooter } from '../trust-footer/trust-footer';
 })
 export class StandardAnalysisPageComponent implements OnChanges, OnDestroy {
   private readonly document = inject(DOCUMENT);
+  private readonly defaultImageDescription = 'quiero proteger la propiedad intelectual del elemento gráfico de la imagen y de existir texto en la imagen considerarlo también en el análisis';
   readonly interiorBannerUrl = `url('${new URL('banner-interior.png', this.document.baseURI).href}')`;
 
   @Input({ required: true }) analysisForm!: FormGroup;
@@ -104,6 +105,10 @@ export class StandardAnalysisPageComponent implements OnChanges, OnDestroy {
   }
 
   onAnalysisSubmit(): void {
+    const descriptionControl = this.analysisForm?.controls['description'];
+    if (this.selectedImage && descriptionControl && !String(descriptionControl.value ?? '').trim()) {
+      descriptionControl.setValue(this.defaultImageDescription);
+    }
     this.submitAnalysis.emit();
   }
 
