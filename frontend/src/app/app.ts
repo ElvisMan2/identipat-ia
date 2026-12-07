@@ -2312,7 +2312,9 @@ export class App {
     const file = image ?? pdf ?? audio;
     const current = this.pendingAnalysisIntent;
     const unchanged = current?.type === type
-      && (type === 'TEXT' ? current.description === description : current.file === file);
+      && (type === 'TEXT' ? current.description === description
+        : type === 'IMAGE' ? current.file === file && current.description === description
+        : current.file === file);
     if (unchanged && current) {
       return current;
     }
