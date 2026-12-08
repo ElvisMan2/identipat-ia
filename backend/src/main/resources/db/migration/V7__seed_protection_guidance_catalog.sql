@@ -5,7 +5,7 @@ INSERT INTO protection_guides (
 ) VALUES
 (
     '00000000-0000-0000-0000-000000000101', 'INVENTION_PATENT', 1, 'ACTIVE',
-    'Protege invenciones que ofrecen una solución técnica a un problema mediante un producto o procedimiento.',
+    'Protege nuevas invenciones que resuelven problemas técnicos mediante una solución no evidente.',
     $html$<h3>Requisitos a preparar</h3><ul><li>Plasma tu invención en un documento.</li><li>Prepara los dibujos que permitan identificar las piezas, su disposición y movimiento.</li><li>Identifica potenciales inventos similares.</li></ul><h3>Cómo avanzar</h3><ol><li>Ingresa a nuestra web Patenta y entérate de nuestros programas y capacitaciones.</li><li>Participa en nuestro Programa Patenta.</li><li>Si tienes dudas, agenda una cita o acércate a nuestras plataformas de atención al ciudadano.</li></ol><h3>Recursos de orientación</h3><ul><li><a href="https://www.patenta.pe/programa-patenta/" target="_blank" rel="noopener noreferrer">Programa Patenta</a></li><li><a href="https://www.patenta.pe/2025/06/01/guia-de-patentes-para-investigadores/" target="_blank" rel="noopener noreferrer">Guía de patentes</a></li><li><a href="https://www.patenta.pe/videos/?playlist&#61;834ed03&amp;video&#61;4ad21e2" target="_blank" rel="noopener noreferrer">Videos</a></li><li><a href="https://www.patenta.pe/canales-de-atencion/" target="_blank" rel="noopener noreferrer">Canales de atención</a></li></ul>$html$,
     'f7965690ddb12e488a7c2db52978dbae348e9dea8f9c19716acb4a27718c1d44',
     'SYSTEM', NULL, TIMESTAMPTZ '2026-10-29 00:00:00-05', NULL, NULL, NULL,
@@ -13,7 +13,7 @@ INSERT INTO protection_guides (
 ),
 (
     '00000000-0000-0000-0000-000000000102', 'UTILITY_MODEL', 1, 'ACTIVE',
-    'Protege mejoras en la forma o disposición de objetos que aportan una ventaja práctica.',
+    'Protege mejoras en la forma o disposición de nuevos productos que aportan una ventaja técnica.',
     $html$<h3>Requisitos a preparar</h3><ul><li>Plasma tu invención en un documento.</li><li>Prepara los dibujos que permitan identificar las piezas, su disposición y movimiento.</li><li>Identifica potenciales inventos similares.</li></ul><h3>Cómo avanzar</h3><ol><li>Ingresa a nuestra web Patenta y entérate de nuestros programas y capacitaciones.</li><li>Participa en nuestro Programa Patenta.</li><li>Si tienes dudas, agenda una cita o acércate a nuestras plataformas de atención al ciudadano.</li></ol><h3>Recursos de orientación</h3><ul><li><a href="https://www.patenta.pe/programa-patenta/" target="_blank" rel="noopener noreferrer">Programa Patenta</a></li><li><a href="https://www.patenta.pe/2025/06/01/guia-de-patentes-para-investigadores/" target="_blank" rel="noopener noreferrer">Guía de patentes</a></li><li><a href="https://www.patenta.pe/videos/?playlist&#61;834ed03&amp;video&#61;4ad21e2" target="_blank" rel="noopener noreferrer">Videos</a></li><li><a href="https://www.patenta.pe/canales-de-atencion/" target="_blank" rel="noopener noreferrer">Canales de atención</a></li></ul>$html$,
     'd867154bb91ae947f7ca6eac5ec12a92d7cf524a3b4c48e8752da219f0d441ce',
     'SYSTEM', NULL, TIMESTAMPTZ '2026-10-29 00:00:00-05', NULL, NULL, NULL,
