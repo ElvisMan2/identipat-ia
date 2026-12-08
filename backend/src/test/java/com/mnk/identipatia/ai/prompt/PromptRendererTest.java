@@ -15,7 +15,7 @@ class PromptRendererTest {
 
     @Test
     void imagePromptRendersOptionalDescriptionWithInstitutionalRules() {
-        PromptReference image = new PromptReference("intellectual-property-image-analysis", "1.0");
+        PromptReference image = new PromptReference("intellectual-property-image-analysis", "1.1");
         PromptRenderer renderer = new PromptRenderer(new PromptRegistry());
         for (String description : new String[] {"No se proporcionó una descripción adicional",
                 "Boceto sintético"}) {
@@ -24,7 +24,9 @@ class PromptRendererTest {
             assertThat(rendered.messages().getFirst().content())
                     .contains("Decisión 391", "Ley N.º 27811", "artículos 15 y 20")
                     .contains("imagen adjunta", "observaciones visuales y declaraciones explícitas")
-                    .contains("no prueba por sí solo que esa afirmación sea verdadera");
+                    .contains("no prueba por sí solo que esa afirmación sea verdadera")
+                    .contains("problema técnico", "solución técnica", "de forma evidente y directa",
+                            "preguntas de aclaración", "sustento inicial para evaluar el nivel inventivo");
             assertThat(rendered.messages().getLast().content()).contains(description)
                     .doesNotContain("{{USER_DESCRIPTION}}");
             assertThat(rendered.templateHash()).matches("[a-f0-9]{64}");
@@ -47,7 +49,7 @@ class PromptRendererTest {
     void loadsCitizenLanguagePromptAndKeepsV3BaselineAvailable() {
         PromptRenderer renderer = new PromptRenderer(new PromptRegistry());
         PromptReference baselineReference = new PromptReference("intellectual-property-analysis", "0.3");
-        PromptReference activeReference = new PromptReference("intellectual-property-analysis", "0.5.1");
+        PromptReference activeReference = new PromptReference("intellectual-property-analysis", "0.5.2");
 
         RenderedPrompt baseline = renderer.render(baselineReference, Map.of("USER_DESCRIPTION", "caso sintético"));
         RenderedPrompt active = renderer.render(activeReference, Map.of("USER_DESCRIPTION", "caso sintético"));
@@ -105,8 +107,8 @@ class PromptRendererTest {
     @Test
     void activeTextAndPdfPromptsLoadAndRender() {
         PromptRenderer renderer = new PromptRenderer(new PromptRegistry());
-        PromptReference textReference = new PromptReference("intellectual-property-analysis", "0.5.1");
-        PromptReference pdfReference = new PromptReference("intellectual-property-analysis", "0.5");
+        PromptReference textReference = new PromptReference("intellectual-property-analysis", "0.5.2");
+        PromptReference pdfReference = new PromptReference("intellectual-property-analysis", "0.6");
 
         RenderedPrompt text = renderer.render(textReference, Map.of("USER_DESCRIPTION", "caso sintético"));
         RenderedPrompt pdf = renderer.render(pdfReference, Map.of());
@@ -116,6 +118,12 @@ class PromptRendererTest {
         assertThat(pdf.messages().getLast().content())
                 .contains("documento PDF adjunto", "elementos visuales")
                 .doesNotContain("{{");
+        assertThat(text.messages().getFirst().content())
+                .contains("problema técnico", "solución técnica", "de forma evidente y directa",
+                        "preguntas de aclaración", "sustento inicial para evaluar el nivel inventivo");
+        assertThat(pdf.messages().getFirst().content())
+                .contains("problema técnico", "solución técnica", "de forma evidente y directa",
+                        "preguntas de aclaración", "sustento inicial para evaluar el nivel inventivo");
         assertThat(text.templateHash()).matches("[0-9a-f]{64}");
         assertThat(pdf.templateHash()).matches("[0-9a-f]{64}");
         assertThat(text.renderedHash()).matches("[0-9a-f]{64}");

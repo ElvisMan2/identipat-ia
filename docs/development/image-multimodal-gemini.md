@@ -10,7 +10,7 @@ Python analiza multipart en memoria con un límite de bytes y una única parte `
 
 ## Worker y proveedor
 
-`HttpImagePreparationAdapter` es el único bean de `ImagePreparationPort`; `UnavailableImagePreparationAdapter` queda como clase de referencia sin registro automático. `available()` representa configuración de capacidad y no consulta `/health` por solicitud. El worker verifica documento y `source_metadata`, exige soporte MIME del proveedor, renderiza `intellectual-property-image-analysis/1.0` con descripción opcional y prepara exactamente un `AiAttachment`. Gemini coloca instrucciones de usuario antes de `Part.fromBytes`; conserva el JSON schema 3.0. `ai_invocations.request_parameters` registra solo cantidad, MIME, tamaño, SHA-256, dimensiones y versión. El snapshot textual del prompt conserva la descripción como en TEXT; no almacena binario ni base64.
+`HttpImagePreparationAdapter` es el único bean de `ImagePreparationPort`; `UnavailableImagePreparationAdapter` queda como clase de referencia sin registro automático. `available()` representa configuración de capacidad y no consulta `/health` por solicitud. El worker verifica documento y `source_metadata`, exige soporte MIME del proveedor, renderiza `intellectual-property-image-analysis/1.1` con descripción opcional y prepara exactamente un `AiAttachment`. Gemini coloca instrucciones de usuario antes de `Part.fromBytes`; conserva el JSON schema 3.0. `ai_invocations.request_parameters` registra solo cantidad, MIME, tamaño, SHA-256, dimensiones y versión. El snapshot textual del prompt conserva la descripción como en TEXT; no almacena binario ni base64.
 
 ## Configuración y operación DEV
 
