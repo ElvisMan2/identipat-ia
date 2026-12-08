@@ -154,7 +154,7 @@
         @if (completedReport.geneticResourceAccess; as geneticAccess) {
           <section class="context-card">
             <h3>Recursos genéticos</h3>
-            <p><b>{{ reportField(geneticAccess.assessmentLabel || geneticAccess.assessment) }}</b></p>
+            <p><b>El acceso a recursos genéticos en el Perú se rige por la Decisión Andina 391 y el Protocolo de Nagoya.</b></p>
             <p>{{ reportField(geneticAccess.rationale) }}</p>
             @if (geneticAccess.missingInformation?.length) {
               <p>Información faltante</p>
