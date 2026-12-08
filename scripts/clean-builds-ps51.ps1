@@ -1,6 +1,23 @@
 $ErrorActionPreference = "Stop"
 
 $repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot ".."))
+
+Write-Host "Actualizando repositorio..."
+Push-Location $repoRoot
+try {
+    & git fetch
+    if ($LASTEXITCODE -ne 0) {
+        throw "git fetch falló (código $LASTEXITCODE)."
+    }
+
+    & git pull
+    if ($LASTEXITCODE -ne 0) {
+        throw "git pull falló (código $LASTEXITCODE)."
+    }
+} finally {
+    Pop-Location
+}
+
 $buildDirectories = @(
     [pscustomobject]@{
         Name = "Backend"
