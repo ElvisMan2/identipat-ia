@@ -93,7 +93,15 @@ class GuidanceViewIntegrationTest {
         consentRepository.deleteAll();
         sessionRepository.deleteAll();
         jdbc.update("delete from protection_guides where created_source='ADMIN'");
-        jdbc.update("update protection_guides set status='ACTIVE', retired_at=null where created_source='SYSTEM'");
+        jdbc.update("""
+                delete from protection_guides
+                where guide_id in ('00000000-0000-0000-0000-000000000201',
+                    '00000000-0000-0000-0000-000000000202')
+                """);
+        jdbc.update("""
+                update protection_guides set status='ACTIVE', retired_at=null
+                where created_source='SYSTEM' and version=1
+                """);
         jdbc.update("update protection_guide_version_counters set next_version=2");
         userRepository.deleteAll();
         TestLegalDocumentFixture.ensureCurrent(legalDocumentRepository, legalHistoryRepository);

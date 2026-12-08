@@ -367,7 +367,7 @@ class ImageAnalysisIntegrationTest {
         var prepared = attempts.prepare(id, "image-test-worker", provider).orElseThrow();
         assertThat(prepared.request().prompt().reference().promptId())
                 .isEqualTo("intellectual-property-image-analysis");
-        assertThat(prepared.request().prompt().reference().version()).isEqualTo("1.0");
+        assertThat(prepared.request().prompt().reference().version()).isEqualTo("1.2");
         assertThat(prepared.request().attachments()).singleElement().satisfies(attachment -> {
             assertThat(attachment.mediaType()).isEqualTo("image/png");
             assertThat(attachment.content()).isEqualTo(NORMALIZED);

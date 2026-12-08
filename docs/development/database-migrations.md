@@ -25,9 +25,11 @@ Añade una clave única auxiliar sobre consentimiento para que FK compuestas gar
 sesión, usuario y evidencia pertenecen al mismo contexto. Incluye el índice parcial
 `idx_analyses_claim` para estados reclamables y no añade cascadas de borrado al historial.
 
-Flyway registra versiones, checksums, tiempo de ejecución y resultado en `flyway_schema_history`. Esta tabla permite verificar qué migraciones se aplicaron en cada base.
+Flyway registra versiones, checksums, tiempo de ejecución y resultado en `flyway_schema_history`. Esta tabla permite verificar qué migraciones se aplicaron en cada base. Un checksum distinto significa que el archivo aplicado fue modificado: restaura el contenido original correspondiente a esa versión y publica cualquier cambio mediante una migración nueva; no uses `flyway repair` para ocultar la discrepancia.
 
 `V13__drop_users_phone.sql` elimina exclusivamente `users.phone` por el requerimiento de conservar solo el celular. No recrea la tabla, no elimina usuarios y no modifica `users.mobile_phone` ni otras columnas. Antes de aplicarla en un ambiente compartido debe existir un respaldo verificado: el valor histórico de `phone` no puede recuperarse con una migración inversa sin restaurar ese respaldo. La base migrada a V13 no es compatible con una versión anterior del backend que todavía mapee `users.phone`; cualquier rollback exige coordinar la restauración del esquema/datos y el despliegue de la versión anterior.
+
+`V5__diagnostic_reporting.sql` y `V7__seed_protection_guidance_catalog.sql` conservan sus contenidos originales una vez aplicadas. `V17__version_initial_report_content.sql` publica como nuevas versiones el disclaimer y las guías revisadas para patente de invención y modelo de utilidad. Las versiones previas se mantienen retiradas para preservar referencias históricas.
 
 ## Inicializar una base nueva
 
@@ -54,7 +56,7 @@ Después de confirmar esos datos, puede recrearse la base o el volumen del servi
 
 ## Pruebas de integración
 
-Los tests que requieren persistencia levantan PostgreSQL 16 efímero mediante Testcontainers y `@ServiceConnection`. El contenedor comienza con una base vacía y no depende de PostgreSQL local. Flyway aplica todas las migraciones hasta V13 y Hibernate valida el resultado antes de iniciar el contexto.
+Los tests que requieren persistencia levantan PostgreSQL 16 efímero mediante Testcontainers y `@ServiceConnection`. El contenedor comienza con una base vacía y no depende de PostgreSQL local. Flyway aplica todas las migraciones versionadas y Hibernate valida el resultado antes de iniciar el contexto.
 
 Docker Engine debe estar disponible para ejecutar:
 

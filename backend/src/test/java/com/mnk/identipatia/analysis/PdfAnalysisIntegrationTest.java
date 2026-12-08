@@ -224,7 +224,7 @@ class PdfAnalysisIntegrationTest {
         var requestCaptor = org.mockito.ArgumentCaptor.forClass(GenerativeAiRequest.class);
         verify(provider).generate(requestCaptor.capture());
         GenerativeAiRequest request = requestCaptor.getValue();
-        assertThat(request.prompt().reference().version()).isEqualTo("0.5");
+        assertThat(request.prompt().reference().version()).isEqualTo("0.7");
         assertThat(request.output().schemaId()).isEqualTo("analysis-result");
         assertThat(request.output().schemaVersion()).isEqualTo("3.0");
         assertThat(request.attachments()).singleElement().satisfies(attachment -> {
@@ -233,7 +233,7 @@ class PdfAnalysisIntegrationTest {
         });
         assertThat(request.prompt().renderedSnapshot()).doesNotContain("%PDF-", "JVBER");
         var invocation = invocationRepository.findAllByAnalysisIdOrderByAttemptNumber(analysisId).get(0);
-        assertThat(invocation.getPromptVersion()).isEqualTo("0.5");
+        assertThat(invocation.getPromptVersion()).isEqualTo("0.7");
         assertThat(invocation.getOutputSchemaId()).isEqualTo("analysis-result");
         assertThat(invocation.getOutputSchemaVersion()).isEqualTo("3.0");
         assertThat(invocation.getTemplateHash()).isEqualTo(request.prompt().templateHash());

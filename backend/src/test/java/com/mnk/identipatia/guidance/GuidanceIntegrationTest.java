@@ -74,13 +74,22 @@ class GuidanceIntegrationTest {
 
     @BeforeEach
     void resetDatabase() {
+        jdbc.update("delete from guidance_views");
         jdbc.update("delete from analysis_report_contexts");
         jdbc.update("delete from analysis_results");
         jdbc.update("delete from ai_invocations");
         jdbc.update("delete from analysis_inputs");
         jdbc.update("delete from analyses");
         jdbc.update("delete from protection_guides where created_source='ADMIN'");
-        jdbc.update("update protection_guides set status='ACTIVE', retired_at=null where created_source='SYSTEM'");
+        jdbc.update("""
+                delete from protection_guides
+                where guide_id in ('00000000-0000-0000-0000-000000000201',
+                    '00000000-0000-0000-0000-000000000202')
+                """);
+        jdbc.update("""
+                update protection_guides set status='ACTIVE', retired_at=null
+                where created_source='SYSTEM' and version=1
+                """);
         jdbc.update("update protection_guide_version_counters set next_version=2");
         userRepository.deleteAll();
     }
@@ -92,7 +101,8 @@ class GuidanceIntegrationTest {
             assertThat(guide.getVersion()).isEqualTo(1);
             assertThat(guide.getStatus()).isEqualTo(ProtectionGuideStatus.ACTIVE);
             assertThat(guide.getCreatedBy()).isNull();
-            assertThat(guide.getNextStepsContentHtml()).isEqualTo(sanitizer.sanitize(guide.getNextStepsContentHtml()));
+            assertThat(guide.getNextStepsContentHtml())
+                    .isEqualTo(sanitizer.sanitize(guide.getNextStepsContentHtml()));
             assertThat(guide.getContentSha256()).isEqualTo(hasher.sha256(guide.getProtectionType(),
                     guide.getShortDescription(), guide.getNextStepsContentHtml()));
         });

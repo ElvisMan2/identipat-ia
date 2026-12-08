@@ -229,7 +229,7 @@ class TextAnalysisIntegrationTest {
         assertThat(invocation.getStatus()).isEqualTo(AiInvocationStatus.SUCCEEDED);
         assertThat(invocation.getAttemptNumber()).isEqualTo(1);
         assertThat(invocation.getPromptId()).isEqualTo("intellectual-property-analysis");
-        assertThat(invocation.getPromptVersion()).isEqualTo("0.5.2");
+        assertThat(invocation.getPromptVersion()).isEqualTo("0.5.3");
         assertThat(invocation.getOutputSchemaId()).isEqualTo("analysis-result");
         assertThat(invocation.getOutputSchemaVersion()).isEqualTo("3.0");
         assertThat(invocation.getRenderedPromptSnapshot()).contains("Mecanismo eléctrico");
@@ -261,7 +261,7 @@ class TextAnalysisIntegrationTest {
                 .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
                 .andExpect(jsonPath("$.analysisId").value(analysisId.toString()))
                 .andExpect(jsonPath("$.reportVersion").value("diagnostic-report/1.1"))
-                .andExpect(jsonPath("$.disclaimer.version").value(1))
+                .andExpect(jsonPath("$.disclaimer.version").value(2))
                 .andExpect(jsonPath("$.sessionId").doesNotExist())
                 .andExpect(jsonPath("$.userId").doesNotExist());
         mockMvc.perform(get("/identipat-ia/analyses/{analysisId}/report.pdf", analysisId)

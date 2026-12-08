@@ -78,15 +78,27 @@ class ReportingMigrationTest {
                         .doesNotContain("diagnostic-report/9.9");
                 ResultSet seed = statement.executeQuery("""
                         select disclaimer_id, version, title, content, content_sha256, status from report_disclaimers
+                        order by version
                         """);
                 assertThat(seed.next()).isTrue();
                 assertThat(seed.getObject("disclaimer_id", UUID.class))
                         .isEqualTo(UUID.fromString("00000000-0000-0000-0000-000000000001"));
                 assertThat(seed.getLong("version")).isEqualTo(1L);
                 assertThat(seed.getString("title")).isEqualTo("Importante");
-                assertThat(seed.getString("content")).contains("No reemplaza, bajo ninguna circunstancia");
+                assertThat(seed.getString("content"))
+                        .contains("guía complementaria basada en inteligencia artificial");
                 assertThat(seed.getString("content_sha256"))
                         .isEqualTo("4ec5ec3db0098b29667c1e3ba03359bfc1bc46542b0931dfb19937775e128967");
+                assertThat(seed.getString("status")).isEqualTo("RETIRED");
+                assertThat(seed.next()).isTrue();
+                assertThat(seed.getObject("disclaimer_id", UUID.class))
+                        .isEqualTo(UUID.fromString("00000000-0000-0000-0000-000000000002"));
+                assertThat(seed.getLong("version")).isEqualTo(2L);
+                assertThat(seed.getString("title")).isEqualTo("Importante");
+                assertThat(seed.getString("content"))
+                        .contains("guía de carácter orientativo basada en inteligencia artificial");
+                assertThat(seed.getString("content_sha256"))
+                        .isEqualTo("34a7dbe7ee272ef949240685020f4676d41b369fb42592bb18a903e5a0cea40c");
                 assertThat(seed.getString("status")).isEqualTo("ACTIVE");
                 assertThat(seed.next()).isFalse();
 
@@ -149,7 +161,7 @@ class ReportingMigrationTest {
                 }
                 ResultSet sequence = statement.executeQuery("select nextval('report_disclaimer_version_seq')");
                 sequence.next();
-                assertThat(sequence.getLong(1)).isEqualTo(2L);
+                assertThat(sequence.getLong(1)).isEqualTo(3L);
             }
         }
     }
