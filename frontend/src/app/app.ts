@@ -304,6 +304,7 @@ export class App {
   private recordingChunks: Blob[] = [];
   private recordingTimer: number | null = null;
   private recordingLimitTimer: number | null = null;
+  private analysisFailureLogoutTimer: number | null = null;
   private recordingStartedAt = 0;
   private pendingAnalysisIntent: PendingAnalysisIntent | null = null;
   private exampleAnalysisSequence = 0;
@@ -819,6 +820,7 @@ export class App {
   }
 
   private showHome(): void {
+    this.cancelAnalysisFailureLogout();
     this.view.set('home');
     this.adminLoginPending.set(false);
     this.adminLoginInline.set(false);
@@ -2414,10 +2416,40 @@ export class App {
           );
           return;
         }
-        this.analysisMessage.set(
-          'No se pudo iniciar el análisis. Verifica tu sesión, consentimiento e intenta nuevamente.'
-        );
+        this.analysisMessage.set('Por el momento no podemos atenderlo, por favor intente en unos minutos');
+        this.cancelAnalysisFailureLogout();
+        this.analysisFailureLogoutTimer = window.setTimeout(() => {
+          this.analysisFailureLogoutTimer = null;
+          this.analysisMessage.set('');
+          this.closeSessionAndReturnHomeAfterAnalysisFailure();
+        }, 3000);
     }
+  }
+
+  private cancelAnalysisFailureLogout(): void {
+    if (this.analysisFailureLogoutTimer !== null) {
+      window.clearTimeout(this.analysisFailureLogoutTimer);
+      this.analysisFailureLogoutTimer = null;
+    }
+  }
+
+  private closeSessionAndReturnHomeAfterAnalysisFailure(): void {
+    if (this.adminAuthenticated()) {
+      this.accessForm.reset({ doiType: 'DNI', doi: '' });
+      this.logout();
+      return;
+    }
+
+    this.navigationPending.set('exit');
+    this.standardSessionService.closeSession().subscribe({
+      next: () => this.finishStandardLogoutAfterAnalysisFailure(),
+      error: () => this.finishStandardLogoutAfterAnalysisFailure()
+    });
+  }
+
+  private finishStandardLogoutAfterAnalysisFailure(): void {
+    this.navigationPending.set(null);
+    this.exitSession();
   }
 
   private retryAfterLabel(error: unknown): string {

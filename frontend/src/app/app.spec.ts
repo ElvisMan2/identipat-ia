@@ -1527,6 +1527,91 @@ describe('App', () => {
     expect(app.analysisMessage()).toContain('servicio está ocupado');
   });
 
+  it('should show the service message for three seconds, close a STANDARD session, and return home', () => {
+    jasmine.clock().install();
+    let fixture: ComponentFixture<App> | null = null;
+    try {
+      fixture = createAppWithBackendAnalysis();
+      const app = fixture.componentInstance;
+      const httpTesting = TestBed.inject(HttpTestingController);
+      app.standardAccessState.set('READY');
+      app.view.set('standard-analysis');
+      app.analysisForm.setValue({
+        description: validAnalysisDescription('Descripción suficientemente extensa para analizar')
+      });
+
+      app.submitAnalysis();
+      httpTesting.expectOne(`${environment.apiBaseUrl}/standard-session/csrf`).flush({
+        token: 'csrf-token', headerName: 'X-XSRF-TOKEN'
+      });
+      httpTesting.expectOne(`${environment.apiBaseUrl}/analyses/text`).flush(
+        { code: 'UNEXPECTED_ERROR' },
+        { status: 500, statusText: 'Internal Server Error' }
+      );
+
+      expect(app.analysisMessage())
+        .toBe('Por el momento no podemos atenderlo, por favor intente en unos minutos');
+      jasmine.clock().tick(2999);
+      expect(app.view()).toBe('standard-analysis');
+      expect(app.analysisMessage())
+        .toBe('Por el momento no podemos atenderlo, por favor intente en unos minutos');
+
+      jasmine.clock().tick(1);
+      expect(app.analysisMessage()).toBe('');
+      expect(app.navigationPending()).toBe('exit');
+      const closeRequest = httpTesting.expectOne(`${environment.apiBaseUrl}/standard-session`);
+      expect(closeRequest.request.method).toBe('DELETE');
+      closeRequest.flush(null, { status: 204, statusText: 'No Content' });
+
+      expect(app.view()).toBe('home');
+      expect(app.standardAccessState()).toBe('UNIDENTIFIED');
+      expect(app.navigationPending()).toBeNull();
+    } finally {
+      fixture?.destroy();
+      jasmine.clock().uninstall();
+    }
+  });
+
+  it('should log out an ADMIN and return home after showing the service message for three seconds', () => {
+    jasmine.clock().install();
+    let fixture: ComponentFixture<App> | null = null;
+    const userService = TestBed.inject(UserService);
+    try {
+      userService.setAccessToken('admin-token', '12345678', 'DNI');
+      fixture = createAppWithBackendAnalysis();
+      const app = fixture.componentInstance;
+      const httpTesting = TestBed.inject(HttpTestingController);
+      app.adminAuthenticated.set(true);
+      app.view.set('standard-analysis');
+      app.analysisForm.setValue({
+        description: validAnalysisDescription('Descripción suficientemente extensa para analizar')
+      });
+
+      app.submitAnalysis();
+      const createRequest = httpTesting.expectOne(`${environment.apiBaseUrl}/analyses/text`);
+      expect(createRequest.request.headers.get('Authorization')).toBe('Bearer admin-token');
+      createRequest.flush(
+        { code: 'UNEXPECTED_ERROR' },
+        { status: 500, statusText: 'Internal Server Error' }
+      );
+
+      expect(app.analysisMessage())
+        .toBe('Por el momento no podemos atenderlo, por favor intente en unos minutos');
+      jasmine.clock().tick(2999);
+      expect(app.adminAuthenticated()).toBeTrue();
+      jasmine.clock().tick(1);
+
+      expect(app.adminAuthenticated()).toBeFalse();
+      expect(app.view()).toBe('home');
+      expect(userService.getAccessToken()).toBe('');
+      httpTesting.expectNone(`${environment.apiBaseUrl}/standard-session`);
+    } finally {
+      fixture?.destroy();
+      userService.clearAccessToken();
+      jasmine.clock().uninstall();
+    }
+  });
+
   it('should reuse one STANDARD session for a second analysis without creating or accepting anything again', () => {
     const fixture = createAppWithBackendAnalysis();
     const app = fixture.componentInstance;
