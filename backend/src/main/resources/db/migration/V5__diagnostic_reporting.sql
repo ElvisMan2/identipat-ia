@@ -45,7 +45,7 @@ INSERT INTO report_disclaimers (
     '00000000-0000-0000-0000-000000000001',
     1,
     'Importante',
-    'Este reporte constituye una guía complementaria basada en inteligencia artificial y tiene carácter orientativo. No reemplaza, bajo ninguna circunstancia, el juicio técnico, la evaluación experta ni las decisiones oficiales del personal examinador del Indecopi. Sus resultados deben interpretarse bajo el principio de supervisión humana.',
+    'Este reporte constituye una guía de carácter orientativo basada en inteligencia artificial y tiene carácter orientativo. No reemplaza, bajo ninguna circunstancia, el juicio técnico, la evaluación experta ni las decisiones oficiales del personal examinador del Indecopi. Sus resultados deben interpretarse bajo el principio de supervisión humana.',
     '4ec5ec3db0098b29667c1e3ba03359bfc1bc46542b0931dfb19937775e128967',
     'ACTIVE',
     'SYSTEM',
