@@ -12,7 +12,7 @@ import { User } from './models/user.model';
 import { AdminAnalysis, AdminAnalysisService, AnalysisStatus } from './services/admin-analysis.service';
 import { AdminReportDisclaimerService, ReportDisclaimer } from './services/admin-report-disclaimer.service';
 import { AdminProtectionGuideService, ProtectionGuide } from './services/admin-protection-guide.service';
-import { AnalysisGuidanceResponse, AnalysisResponse, DiagnosticReport, StandardAnalysisService } from './services/standard-analysis.service';
+import { AnalysisGuidanceResponse, AnalysisResponse, DiagnosticReport, PdfAnalysisLimits, StandardAnalysisService } from './services/standard-analysis.service';
 import { CsrfService } from './services/csrf.service';
 import { LegalDocument, LegalDocumentService } from './services/legal-document.service';
 import { StandardSessionResponse, StandardSessionService } from './services/standard-session.service';
@@ -292,6 +292,9 @@ export class App {
   readonly reportPdfError = signal('');
   readonly selectedPdf = signal<File | null>(null);
   readonly pdfErrorMessage = signal('');
+  readonly pdfAnalysisLimits = signal<PdfAnalysisLimits | null>(null);
+  readonly pdfLimitsLoading = signal(false);
+  readonly pdfLimitsError = signal('');
   readonly selectedAudio = signal<File | null>(null);
   readonly selectedImage = signal<File | null>(null);
   readonly imageErrorMessage = signal('');
@@ -2232,6 +2235,15 @@ export class App {
     const selectedPdf = this.selectedPdf();
     const selectedAudio = this.selectedAudio();
     const selectedImage = this.selectedImage();
+    const pdfLimits = this.pdfAnalysisLimits();
+    if (selectedPdf && !pdfLimits) {
+      this.loadPdfAnalysisLimits();
+      return;
+    }
+    if (selectedPdf && pdfLimits && selectedPdf.size > pdfLimits.maxFileSizeBytes) {
+      this.showPdfError(this.pdfTooLargeMessage());
+      return;
+    }
     if (selectedImage) {
       const description = this.analysisForm.controls.description.value.trim();
       if (description.split(/\s+/).filter(Boolean).length < 20) {
@@ -2356,23 +2368,21 @@ export class App {
       this.showPdfError(
         code === 'AUDIO_TOO_LARGE'
           ? 'El archivo de audio supera el límite de tamaño configurado.'
-          : 'El archivo PDF supera el límite de tamaño configurado (10 mb).'
+          : this.pdfTooLargeMessage()
       );
       return;
     }
     switch (code) {
       case 'PDF_TOO_LARGE':
-        this.showPdfError('El archivo PDF supera el límite de tamaño configurado (10 mb).');
+        this.showPdfError(this.pdfTooLargeMessage());
         return;
-      case 'PDF_PAGE_LIMIT_EXCEEDED':
-        this.showPdfError('El PDF supera el máximo configurado de 50 páginas.');
+      case 'PDF_PAGE_LIMIT_EXCEEDED': {
+        const maxPages = this.pdfAnalysisLimits()?.maxPages;
+        this.showPdfError(maxPages
+          ? `El PDF supera el máximo configurado de ${maxPages} páginas.`
+          : 'El PDF supera el máximo de páginas configurado.');
         return;
-      case 'PDF_TEXT_NOT_EXTRACTABLE':
-        this.showPdfError('El PDF debe contener al menos 20 caracteres de texto legible. Los documentos escaneados sin texto digital no se pueden procesar.');
-        return;
-      case 'PDF_TEXT_TOO_LONG':
-        this.showPdfError('El texto extraído supera el máximo configurado de caracteres. (20000)');
-        return;
+      }
       case 'PDF_ENCRYPTED':
       case 'PDF_ENCRYPTED_NOT_SUPPORTED':
         this.showPdfError('El PDF está cifrado o protegido por contraseña. Quita la protección y vuelve a adjuntarlo.');
@@ -2588,6 +2598,7 @@ export class App {
     }
 
     this.pdfErrorMessage.set('');
+    this.pdfLimitsError.set('');
     this.selectedPdf.set(file);
     this.selectedAudio.set(null);
     this.selectedImage.set(null);
@@ -2596,10 +2607,12 @@ export class App {
     this.analysisForm.controls.description.markAsUntouched();
     this.analysisMessage.set('');
     this.clearPendingAnalysisIntent();
+    this.loadPdfAnalysisLimits();
   }
 
   removeSelectedPdf(): void {
     this.selectedPdf.set(null);
+    this.pdfLimitsError.set('');
     this.selectedImage.set(null);
     this.analysisForm.controls.description.setValue('');
     this.analysisForm.controls.description.markAsUntouched();
@@ -2610,6 +2623,48 @@ export class App {
   dismissPdfTooLarge(): void {
     this.pdfErrorMessage.set('');
     this.removeSelectedPdf();
+  }
+
+  retryPdfAnalysisLimits(): void {
+    this.loadPdfAnalysisLimits();
+  }
+
+  private loadPdfAnalysisLimits(): void {
+    if (this.pdfAnalysisLimits() || this.pdfLimitsLoading()) {
+      return;
+    }
+
+    this.pdfLimitsLoading.set(true);
+    this.standardAnalysisService.getPdfAnalysisLimits().subscribe({
+      next: limits => {
+        this.pdfLimitsLoading.set(false);
+        if (!Number.isSafeInteger(limits.maxFileSizeBytes) || limits.maxFileSizeBytes < 1
+            || !Number.isSafeInteger(limits.maxPages) || limits.maxPages < 1) {
+          this.pdfLimitsError.set('No se pudieron cargar límites válidos para procesar el PDF. Inténtalo nuevamente.');
+          return;
+        }
+        this.pdfAnalysisLimits.set(limits);
+        this.pdfLimitsError.set('');
+      },
+      error: () => {
+        this.pdfLimitsLoading.set(false);
+        if (this.selectedPdf()) {
+          this.pdfLimitsError.set('No se pudieron cargar los límites actuales del PDF. Reintenta o quita el archivo para continuar con otra modalidad.');
+        }
+      }
+    });
+  }
+
+  private pdfTooLargeMessage(): string {
+    const bytes = this.pdfAnalysisLimits()?.maxFileSizeBytes;
+    if (!bytes) {
+      return 'El archivo PDF supera el límite configurado.';
+    }
+    const bytesPerMebibyte = 1024 * 1024;
+    const limitLabel = bytes % bytesPerMebibyte === 0
+      ? `${bytes / bytesPerMebibyte} MiB`
+      : `${new Intl.NumberFormat('es-PE').format(bytes)} bytes`;
+    return `El archivo PDF supera el límite configurado (${limitLabel}).`;
   }
 
   async toggleAudioRecording(): Promise<void> {

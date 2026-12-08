@@ -30,6 +30,9 @@ export class StandardAnalysisPageComponent implements OnChanges, OnDestroy {
   @Input() legalDateLabel = (_value: string | null | undefined): string => '';
   @Input() selectedPdf: File | null = null;
   @Input() pdfErrorMessage = '';
+  @Input() pdfAnalysisLimitsAvailable = false;
+  @Input() pdfLimitsLoading = false;
+  @Input() pdfLimitsError = '';
   @Input() selectedAudio: File | null = null;
   @Input() selectedImage: File | null = null;
   @Input() imageErrorMessage = '';
@@ -135,6 +138,7 @@ export class StandardAnalysisPageComponent implements OnChanges, OnDestroy {
   @Output() dismissImageError = new EventEmitter<void>();
   imagePreviewUrl = '';
   @Output() dismissPdfTooLarge = new EventEmitter<void>();
+  @Output() retryPdfAnalysisLimits = new EventEmitter<void>();
   @Output() submitAnalysis = new EventEmitter<void>();
   @Output() stopRecording = new EventEmitter<void>();
 

@@ -10,6 +10,11 @@ export interface AnalysisCreatedResponse {
   createdAt: string;
 }
 
+export interface PdfAnalysisLimits {
+  maxFileSizeBytes: number;
+  maxPages: number;
+}
+
 export interface AnalysisResult {
   schemaVersion: string;
   summary: string;
@@ -174,6 +179,10 @@ export class StandardAnalysisService {
 
   getExampleGuidance(): Observable<AnalysisGuidanceResponse> {
     return this.http.get<AnalysisGuidanceResponse>(`${this.staticExamplesBaseUrl}/static-guidance.json`);
+  }
+
+  getPdfAnalysisLimits(): Observable<PdfAnalysisLimits> {
+    return this.http.get<PdfAnalysisLimits>(`${this.endpoint}/analyses/pdf/limits`);
   }
 
   createTextAnalysis(

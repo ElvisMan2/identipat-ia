@@ -1173,7 +1173,7 @@ describe('App', () => {
     httpTesting.expectNone(`${environment.apiBaseUrl}/standard-session/consent`);
   });
 
-  it('should submit a selected PDF only after the user submits and display the backend size error', async () => {
+  it('should show the configured size modal without uploading an oversized PDF', async () => {
     const fixture = TestBed.createComponent(App);
     const app = fixture.componentInstance;
     const httpTesting = TestBed.inject(HttpTestingController);
@@ -1182,29 +1182,28 @@ describe('App', () => {
     fixture.detectChanges();
 
     const input = document.createElement('input');
-    const file = new File([new Uint8Array(11 * 1024 * 1024)], 'archivo.pdf', {
+    const file = new File([new Uint8Array(51 * 1024 * 1024)], 'archivo.pdf', {
       type: 'application/pdf'
     });
     Object.defineProperty(input, 'files', { value: [file] });
 
     app.onPdfSelected({ target: input } as unknown as Event);
     await new Promise(resolve => setTimeout(resolve, 0));
+    httpTesting.expectOne(`${environment.apiBaseUrl}/analyses/pdf/limits`).flush({
+      maxFileSizeBytes: 10 * 1024 * 1024,
+      maxPages: 50
+    });
 
-    httpTesting.expectNone(`${environment.apiBaseUrl}/standard-session/csrf`);
     app.submitAnalysis();
 
-    httpTesting.expectOne(`${environment.apiBaseUrl}/standard-session/csrf`).flush({
-      token: 'csrf',
-      headerName: 'X-XSRF-TOKEN'
-    });
-    httpTesting.expectOne(`${environment.apiBaseUrl}/analyses/pdf`).flush(
-      { code: 'PDF_TOO_LARGE', message: 'The PDF exceeds the configured size limit' },
-      { status: 413, statusText: 'Payload Too Large' }
-    );
+    httpTesting.expectNone(`${environment.apiBaseUrl}/standard-session/csrf`);
+    httpTesting.expectNone(`${environment.apiBaseUrl}/analyses/pdf`);
     fixture.detectChanges();
 
     expect(app.selectedPdf()).toBe(file);
-    expect(app.pdfErrorMessage()).toBe('El archivo PDF supera el límite de tamaño configurado (10 mb).');
+    expect(app.pdfErrorMessage()).toBe('El archivo PDF supera el límite configurado (10 MiB).');
+    expect(fixture.nativeElement.querySelector('.pdf-limit-modal')?.textContent)
+      .toContain('El archivo PDF supera el límite configurado (10 MiB).');
 
     app.dismissPdfTooLarge();
 
@@ -1212,17 +1211,51 @@ describe('App', () => {
     expect(app.selectedPdf()).toBeNull();
   });
 
+  it('blocks PDF submission until limits load and offers retry after a load failure', () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    const httpTesting = TestBed.inject(HttpTestingController);
+    app.standardAccessState.set('READY');
+    app.view.set('standard-analysis');
+    fixture.detectChanges();
+
+    const input = document.createElement('input');
+    const file = new File(['pdf'], 'archivo.pdf', { type: 'application/pdf' });
+    Object.defineProperty(input, 'files', { value: [file] });
+    app.onPdfSelected({ target: input } as unknown as Event);
+
+    httpTesting.expectOne(`${environment.apiBaseUrl}/analyses/pdf/limits`).flush(
+      { code: 'UNAVAILABLE', message: 'Unavailable' },
+      { status: 503, statusText: 'Service Unavailable' }
+    );
+    fixture.detectChanges();
+
+    expect(app.pdfLimitsError()).toContain('No se pudieron cargar los límites actuales del PDF');
+    app.submitAnalysis();
+    httpTesting.expectNone(`${environment.apiBaseUrl}/standard-session/csrf`);
+    httpTesting.expectNone(`${environment.apiBaseUrl}/analyses/pdf`);
+
+    app.retryPdfAnalysisLimits();
+    httpTesting.expectOne(`${environment.apiBaseUrl}/analyses/pdf/limits`).flush({
+      maxFileSizeBytes: 8 * 1024 * 1024,
+      maxPages: 25
+    });
+    fixture.detectChanges();
+
+    expect(app.pdfLimitsError()).toBe('');
+    expect(app.pdfAnalysisLimits()).toEqual({ maxFileSizeBytes: 8 * 1024 * 1024, maxPages: 25 });
+  });
+
   it('should translate controlled PDF submission errors to Spanish', () => {
     const fixture = TestBed.createComponent(App);
     const app = fixture.componentInstance;
+    app.pdfAnalysisLimits.set({ maxFileSizeBytes: 8 * 1024 * 1024, maxPages: 25 });
     const handler = app as unknown as {
       handleAnalysisSubmissionError(error: unknown, code: string | null): void;
     };
     const cases: Array<[string, string]> = [
-      ['PDF_TOO_LARGE', 'El archivo PDF supera el límite de tamaño configurado (10 mb).'],
-      ['PDF_PAGE_LIMIT_EXCEEDED', 'El PDF supera el máximo configurado de 50 páginas.'],
-      ['PDF_TEXT_NOT_EXTRACTABLE', 'El PDF debe contener al menos 20 caracteres de texto legible. Los documentos escaneados sin texto digital no se pueden procesar.'],
-      ['PDF_TEXT_TOO_LONG', 'El texto extraído supera el máximo configurado de caracteres. (20000)'],
+      ['PDF_TOO_LARGE', 'El archivo PDF supera el límite configurado (8 MiB).'],
+      ['PDF_PAGE_LIMIT_EXCEEDED', 'El PDF supera el máximo configurado de 25 páginas.'],
       ['PDF_ENCRYPTED_NOT_SUPPORTED', 'El PDF está cifrado o protegido por contraseña. Quita la protección y vuelve a adjuntarlo.'],
       ['INVALID_PDF', 'El archivo no es un PDF válido o está dañado.'],
       ['UNSUPPORTED_PDF_MEDIA_TYPE', 'El archivo seleccionado no tiene un formato PDF compatible.'],

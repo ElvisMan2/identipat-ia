@@ -188,10 +188,10 @@ describe('StandardAnalysisPageComponent', () => {
     });
 
     const messages = [
-      'El PDF supera el máximo configurado de páginas (50 por defecto).',
-      'El PDF debe contener al menos 20 caracteres de texto legible (mínimo predeterminado).',
-      'El texto extraído supera los 20.000 caracteres (máximo predeterminado).',
-      'El PDF está cifrado o protegido por contraseña.'
+      'El PDF está cifrado o protegido por contraseña.',
+      'El archivo no es un PDF válido o está dañado.',
+      'El archivo seleccionado no tiene un formato PDF compatible.',
+      'El servicio de procesamiento de PDF no está disponible temporalmente.'
     ];
 
     for (const message of messages) {
@@ -199,5 +199,27 @@ describe('StandardAnalysisPageComponent', () => {
       fixture.detectChanges();
       expect(fixture.nativeElement.querySelector('[role="dialog"]')?.textContent).toContain(message);
     }
+  });
+
+  it('blocks PDF submission until limits are loaded and exposes a retry action', () => {
+    TestBed.configureTestingModule({
+      imports: [StandardAnalysisPageComponent],
+      providers: [provideZonelessChangeDetection()]
+    });
+    const fixture = TestBed.createComponent(StandardAnalysisPageComponent);
+    const component = fixture.componentInstance;
+    component.analysisForm = new FormGroup({
+      description: new FormControl('', [Validators.required])
+    });
+    component.selectedPdf = new File(['pdf'], 'archivo.pdf', { type: 'application/pdf' });
+    component.pdfLimitsError = 'No se pudieron cargar los límites actuales del PDF.';
+    fixture.detectChanges();
+
+    const retry = jasmine.createSpy('retry');
+    component.retryPdfAnalysisLimits.subscribe(retry);
+    expect((fixture.nativeElement.querySelector('button[type="submit"]') as HTMLButtonElement).disabled).toBeTrue();
+    (fixture.nativeElement.querySelector('.pdf-limit-modal .primary-button') as HTMLButtonElement).click();
+
+    expect(retry).toHaveBeenCalledTimes(1);
   });
 });

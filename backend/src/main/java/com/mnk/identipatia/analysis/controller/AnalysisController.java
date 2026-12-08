@@ -3,6 +3,7 @@ package com.mnk.identipatia.analysis.controller;
 import com.mnk.identipatia.analysis.config.AnalysisProperties;
 import com.mnk.identipatia.analysis.dto.AnalysisCreatedResponse;
 import com.mnk.identipatia.analysis.dto.AnalysisResponse;
+import com.mnk.identipatia.analysis.dto.PdfLimitsResponse;
 import com.mnk.identipatia.analysis.dto.TextAnalysisRequest;
 import com.mnk.identipatia.analysis.service.AnalysisAccessResolver;
 import com.mnk.identipatia.analysis.service.AnalysisApplicationService;
@@ -72,6 +73,17 @@ public class AnalysisController {
                 accessResolver.resolve(request, authentication),
                 body == null ? null : body.description(), idempotencyKey);
         return accepted(created);
+    }
+
+    @GetMapping("/pdf/limits")
+    @Operation(summary = "Consultar límites configurados para PDF",
+            description = "Devuelve los límites de tamaño y páginas aplicados por el backend al análisis PDF.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Límites configurados para PDF")
+    })
+    public ResponseEntity<PdfLimitsResponse> getPdfLimits() {
+        AnalysisProperties.Pdf pdf = properties.pdf();
+        return ResponseEntity.ok(new PdfLimitsResponse(pdf.maxFileSizeBytes(), pdf.maxPages()));
     }
 
     @PostMapping(value = "/pdf", consumes = "multipart/form-data")

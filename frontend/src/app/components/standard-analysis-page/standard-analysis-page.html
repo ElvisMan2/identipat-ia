@@ -90,6 +90,9 @@
             <button type="button" aria-label="Quitar archivo PDF" title="Quitar archivo PDF" (click)="removePdf.emit()" style="position: absolute; top: 8px; right: 8px; z-index: 1; width: 32px; height: 32px; padding: 5px; border: 0; border-radius: 50%; background: #fff; cursor: pointer;"><img src="close.png" alt="" style="display: block; width: 22px; height: 22px; object-fit: contain;" /></button>
             <img src="Icon_pdf_file.svg.webp" alt="" style="width: 72px; height: 72px;" />
             <span style="max-width: 90%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">{{ pdf.name }}</span>
+            @if (pdfLimitsLoading) {
+              <span role="status">Consultando los límites configurados...</span>
+            }
           </div>
         } @else if (selectedAudio) {
           <div class="pdf-selection" role="status" aria-label="Grabación de audio seleccionada" style="position: relative; display: grid; place-items: center; gap: .65rem; height: 188px; padding: 1rem; border: 1px solid var(--line); border-radius: 5px; background: #fff;">
@@ -114,7 +117,7 @@
       </div>
       <div class="analysis-actions">
         <span [class.success-message]="analysisMessage.startsWith('Análisis recibido')" [class.error]="analysisMessage.startsWith('No se pudo')">{{ analysisMessage }}</span>
-        <button class="primary-button" type="submit" [disabled]="submittingAnalysis || (!adminAuthenticated && standardAccessState !== 'READY')">{{ submittingAnalysis ? 'Enviando...' : canResumePendingAnalysis ? 'Reanudar seguimiento' : 'Iniciar análisis' }}</button>
+        <button class="primary-button" type="submit" [disabled]="submittingAnalysis || (!adminAuthenticated && standardAccessState !== 'READY') || (!!selectedPdf && (!pdfAnalysisLimitsAvailable || pdfLimitsLoading || !!pdfLimitsError))">{{ submittingAnalysis ? 'Enviando...' : canResumePendingAnalysis ? 'Reanudar seguimiento' : 'Iniciar análisis' }}</button>
       </div>
     </form>
     <p class="analysis-disclaimer">Identipat es una herramienta de Inteligencia artificial y puede cometer errores, verifica la información importante.</p>
@@ -144,7 +147,16 @@
         </div>
       </section>
     }
-    @if (pdfErrorMessage) {
+    @if (selectedPdf && pdfLimitsError) {
+      <section class="pdf-limit-modal" role="dialog" aria-modal="true" aria-labelledby="pdf-limits-error-title">
+        <div class="recording-card pdf-limit-card">
+          <h2 id="pdf-limits-error-title">Límites del PDF no disponibles</h2>
+          <p>{{ pdfLimitsError }}</p>
+          <button class="primary-button" type="button" (click)="retryPdfAnalysisLimits.emit()" [disabled]="pdfLimitsLoading">{{ pdfLimitsLoading ? 'Consultando...' : 'Reintentar' }}</button>
+          <button class="outline-button" type="button" (click)="removePdf.emit()">Quitar PDF</button>
+        </div>
+      </section>
+    } @else if (pdfErrorMessage) {
       <section class="pdf-limit-modal" role="dialog" aria-modal="true" aria-labelledby="pdf-limit-title">
         <div class="recording-card pdf-limit-card">
           <h2 id="pdf-limit-title">No se pudo procesar el PDF</h2>

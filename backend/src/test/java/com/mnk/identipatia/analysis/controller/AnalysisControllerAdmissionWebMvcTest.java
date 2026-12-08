@@ -15,13 +15,16 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+import java.time.Duration;
+
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
-import static org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE;
 import static org.springframework.http.HttpStatus.BAD_REQUEST;
+import static org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE;
 import static org.springframework.http.HttpStatus.TOO_MANY_REQUESTS;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -31,6 +34,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class AnalysisControllerAdmissionWebMvcTest {
     private final AnalysisApplicationService service = mock();
     private final AnalysisAccessResolver resolver = mock();
+    private final AnalysisProperties properties = mock();
     private MockMvc mvc;
     private AnalysisAccessContext access;
 
@@ -40,12 +44,23 @@ class AnalysisControllerAdmissionWebMvcTest {
         admin.setUserId(7L);
         access = AnalysisAccessContext.admin(admin);
         when(resolver.resolve(any(), any())).thenReturn(access);
+        when(properties.pdf()).thenReturn(new AnalysisProperties.Pdf(
+                12_345, 7, Duration.ofDays(7), Duration.ofHours(1)));
         @SuppressWarnings("unchecked")
         ObjectProvider<StandardSessionCookieService> cookies = mock(ObjectProvider.class);
         mvc = MockMvcBuilders.standaloneSetup(
-                        new AnalysisController(service, resolver, mock(AnalysisProperties.class)))
+                        new AnalysisController(service, resolver, properties))
                 .setControllerAdvice(new GlobalExceptionHandler(cookies))
                 .build();
+    }
+
+    @Test
+    void pdfLimitsEndpointReturnsOnlyBackendConfiguredValues() throws Exception {
+        mvc.perform(get("/analyses/pdf/limits"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.maxFileSizeBytes").value(12_345))
+                .andExpect(jsonPath("$.maxPages").value(7))
+                .andExpect(jsonPath("$.audio").doesNotExist());
     }
 
     @Test

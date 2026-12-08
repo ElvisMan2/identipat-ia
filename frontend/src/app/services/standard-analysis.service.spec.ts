@@ -17,6 +17,18 @@ describe('StandardAnalysisService', () => {
 
   afterEach(() => http.verify());
 
+  it('gets configured PDF limits from the backend without requesting STANDARD CSRF', () => {
+    let response: unknown;
+    service.getPdfAnalysisLimits().subscribe(value => response = value);
+
+    const request = http.expectOne(`${environment.apiBaseUrl}/analyses/pdf/limits`);
+    expect(request.request.method).toBe('GET');
+    request.flush({ maxFileSizeBytes: 12_345, maxPages: 7 });
+
+    expect(response).toEqual({ maxFileSizeBytes: 12_345, maxPages: 7 });
+    http.expectNone(`${environment.apiBaseUrl}/standard-session/csrf`);
+  });
+
   it('posts each STANDARD input only to its analysis endpoint with CSRF and credentials', () => {
     const textKey = '7c4ee7a0-06c5-4b90-9572-8dc3ecf65d8f';
     service.createTextAnalysis('Descripción suficientemente extensa', textKey).subscribe();

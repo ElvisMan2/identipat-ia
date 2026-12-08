@@ -132,6 +132,9 @@
     [legalDateLabel]="legalDateLabel"
     [selectedPdf]="selectedPdf()"
     [pdfErrorMessage]="pdfErrorMessage()"
+    [pdfAnalysisLimitsAvailable]="pdfAnalysisLimits() !== null"
+    [pdfLimitsLoading]="pdfLimitsLoading()"
+    [pdfLimitsError]="pdfLimitsError()"
     [selectedAudio]="selectedAudio()"
     [selectedImage]="selectedImage()"
     [imageErrorMessage]="imageErrorMessage()"
@@ -156,6 +159,7 @@
     (imageDropped)="onImageDropped($event)"
     (dismissImageError)="imageErrorMessage.set('')"
     (dismissPdfTooLarge)="dismissPdfTooLarge()"
+    (retryPdfAnalysisLimits)="retryPdfAnalysisLimits()"
     (submitAnalysis)="submitAnalysis()"
     (stopRecording)="stopAudioRecording()"
   />
