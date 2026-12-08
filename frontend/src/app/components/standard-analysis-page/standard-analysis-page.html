@@ -108,6 +108,18 @@
       @if (!selectedImage && !selectedPdf && !selectedAudio && analysisForm.controls['description']?.touched && analysisForm.controls['description']?.invalid) {
         <p class="field-error">La descripción de texto debe tener entre 50 y 5 000 palabras.</p>
       }
+      @if (!adminAuthenticated) {
+        @if (pdfLimitsLoading && !pdfAnalysisLimits) {
+          <p class="analysis-limits-notice" role="status">Consultando los límites de análisis...</p>
+        } @else if (pdfAnalysisLimits; as limits) {
+          <p class="analysis-limits-notice" role="note">Límites: hasta {{ limits.standardMaxPerHour }} análisis por hora y {{ limits.standardMaxPer24Hours }} por cada 24 horas; para audio, hasta {{ limits.standardAudioMaxPer24Hours }} por cada 24 horas.</p>
+        } @else if (pdfLimitsError && !selectedPdf) {
+          <div class="analysis-limits-error" role="alert">
+            <p>{{ pdfLimitsError }}</p>
+            <button class="outline-button" type="button" (click)="retryPdfAnalysisLimits.emit()" [disabled]="pdfLimitsLoading">{{ pdfLimitsLoading ? 'Consultando...' : 'Reintentar' }}</button>
+          </div>
+        }
+      }
       <div class="input-actions">
         <button class="voice-button" type="button" [class.recording]="recordingAudio" [attr.aria-label]="recordingAudio ? 'Detener grabación' : 'Grabar descripción por voz'" (click)="toggleRecording.emit()">{{ recordingAudio ? 'Detener grabación' : 'Grabar voz' }}</button>
         <input #pdfInput type="file" accept="application/pdf" hidden (change)="pdfSelected.emit($event)" />
@@ -150,7 +162,7 @@
     @if (selectedPdf && pdfLimitsError) {
       <section class="pdf-limit-modal" role="dialog" aria-modal="true" aria-labelledby="pdf-limits-error-title">
         <div class="recording-card pdf-limit-card">
-          <h2 id="pdf-limits-error-title">Límites del PDF no disponibles</h2>
+          <h2 id="pdf-limits-error-title">Límites de análisis no disponibles</h2>
           <p>{{ pdfLimitsError }}</p>
           <button class="primary-button" type="button" (click)="retryPdfAnalysisLimits.emit()" [disabled]="pdfLimitsLoading">{{ pdfLimitsLoading ? 'Consultando...' : 'Reintentar' }}</button>
           <button class="outline-button" type="button" (click)="removePdf.emit()">Quitar PDF</button>

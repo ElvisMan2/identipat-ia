@@ -55,6 +55,47 @@ describe('StandardAnalysisPageComponent', () => {
     expect(submit).toHaveBeenCalledTimes(1);
   });
 
+  it('shows configured analysis limits for STANDARD and ADMIN below the description', () => {
+    TestBed.configureTestingModule({
+      imports: [StandardAnalysisPageComponent],
+      providers: [provideZonelessChangeDetection()]
+    });
+    const fixture = TestBed.createComponent(StandardAnalysisPageComponent);
+    const component = fixture.componentInstance;
+    component.analysisForm = new FormGroup({
+      description: new FormControl('', [Validators.required])
+    });
+    component.pdfAnalysisLimits = {
+      maxFileSizeBytes: 10 * 1024 * 1024,
+      maxPages: 50,
+      standardMaxPerHour: 3,
+      standardMaxPer24Hours: 10,
+      standardAudioMaxPer24Hours: 3,
+      standardMaxActive: 1,
+      globalMaxActive: 8,
+      audioMaxPreprocessing: 1
+    };
+    fixture.detectChanges();
+
+    const notice = () => fixture.nativeElement.querySelector('.analysis-limits-notice')?.textContent ?? '';
+    expect(notice()).toContain('Límites: hasta 3 análisis por hora y 10 por cada 24 horas; para audio, hasta 3 por cada 24 horas.');
+    expect(notice()).not.toContain('análisis activos');
+    expect(notice()).not.toContain('análisis completados por sesión');
+
+    fixture.destroy();
+
+    const adminFixture = TestBed.createComponent(StandardAnalysisPageComponent);
+    const adminComponent = adminFixture.componentInstance;
+    adminComponent.analysisForm = new FormGroup({
+      description: new FormControl('', [Validators.required])
+    });
+    adminComponent.adminAuthenticated = true;
+    adminComponent.pdfAnalysisLimits = component.pdfAnalysisLimits;
+    adminFixture.detectChanges();
+
+    expect(adminFixture.nativeElement.querySelector('.analysis-limits-notice')).toBeNull();
+  });
+
   it('allows submitting an image without a description', () => {
     TestBed.configureTestingModule({
       imports: [StandardAnalysisPageComponent],

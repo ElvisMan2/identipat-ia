@@ -26,6 +26,9 @@ textarea:focus { border-color: var(--teal); box-shadow: 0 0 0 3px rgb(20 108 99 
 .image-selection button { position: absolute; top: .4rem; right: .4rem; z-index: 1; width: 32px; height: 32px; padding: 5px; border: 0; border-radius: 50%; background: #fff; cursor: pointer; pointer-events: auto; }
 .image-selection button img { display: block; width: 22px; height: 22px; object-fit: contain; }
 .drop-hint { margin: .45rem 0 0; color: var(--muted); font-size: .8rem; }
+.analysis-limits-notice { margin: .55rem 0; color: var(--muted); font-size: .82rem; line-height: 1.5; }
+.analysis-limits-error { display: flex; align-items: center; gap: .75rem; margin: .55rem 0; color: var(--danger); font-size: .82rem; }
+.analysis-limits-error p { margin: 0; }
 .input-actions { display: flex; justify-content: flex-end; gap: .6rem; margin: .65rem 0 .35rem; }
 .voice-button, .pdf-button { border: 1px solid var(--teal); border-radius: 5px; padding: .58rem .85rem; color: var(--teal-dark); background: transparent; font-weight: 600; cursor: pointer; }
 .voice-button.recording { color: #fff; border-color: var(--danger); background: var(--danger); }

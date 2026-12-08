@@ -1,6 +1,7 @@
 package com.mnk.identipatia.analysis.controller;
 
 import com.mnk.identipatia.advice.GlobalExceptionHandler;
+import com.mnk.identipatia.analysis.config.AnalysisAdmissionProperties;
 import com.mnk.identipatia.analysis.config.AnalysisProperties;
 import com.mnk.identipatia.analysis.service.AnalysisAccessContext;
 import com.mnk.identipatia.analysis.service.AnalysisAccessResolver;
@@ -35,6 +36,9 @@ class AnalysisControllerAdmissionWebMvcTest {
     private final AnalysisApplicationService service = mock();
     private final AnalysisAccessResolver resolver = mock();
     private final AnalysisProperties properties = mock();
+    private final AnalysisAdmissionProperties admissionProperties = new AnalysisAdmissionProperties(
+            true, 3, 10, 3, 1, 8, 1,
+            Duration.ofMinutes(8), Duration.ofSeconds(60), Duration.ofSeconds(10));
     private MockMvc mvc;
     private AnalysisAccessContext access;
 
@@ -49,7 +53,7 @@ class AnalysisControllerAdmissionWebMvcTest {
         @SuppressWarnings("unchecked")
         ObjectProvider<StandardSessionCookieService> cookies = mock(ObjectProvider.class);
         mvc = MockMvcBuilders.standaloneSetup(
-                        new AnalysisController(service, resolver, properties))
+                        new AnalysisController(service, resolver, properties, admissionProperties))
                 .setControllerAdvice(new GlobalExceptionHandler(cookies))
                 .build();
     }
@@ -60,6 +64,12 @@ class AnalysisControllerAdmissionWebMvcTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.maxFileSizeBytes").value(12_345))
                 .andExpect(jsonPath("$.maxPages").value(7))
+                .andExpect(jsonPath("$.standardMaxPerHour").value(3))
+                .andExpect(jsonPath("$.standardMaxPer24Hours").value(10))
+                .andExpect(jsonPath("$.standardAudioMaxPer24Hours").value(3))
+                .andExpect(jsonPath("$.standardMaxActive").value(1))
+                .andExpect(jsonPath("$.globalMaxActive").value(8))
+                .andExpect(jsonPath("$.audioMaxPreprocessing").value(1))
                 .andExpect(jsonPath("$.audio").doesNotExist());
     }
 

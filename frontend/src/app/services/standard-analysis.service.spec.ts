@@ -23,9 +23,27 @@ describe('StandardAnalysisService', () => {
 
     const request = http.expectOne(`${environment.apiBaseUrl}/analyses/pdf/limits`);
     expect(request.request.method).toBe('GET');
-    request.flush({ maxFileSizeBytes: 12_345, maxPages: 7 });
+    request.flush({
+      maxFileSizeBytes: 12_345,
+      maxPages: 7,
+      standardMaxPerHour: 3,
+      standardMaxPer24Hours: 10,
+      standardAudioMaxPer24Hours: 3,
+      standardMaxActive: 1,
+      globalMaxActive: 8,
+      audioMaxPreprocessing: 1
+    });
 
-    expect(response).toEqual({ maxFileSizeBytes: 12_345, maxPages: 7 });
+    expect(response).toEqual({
+      maxFileSizeBytes: 12_345,
+      maxPages: 7,
+      standardMaxPerHour: 3,
+      standardMaxPer24Hours: 10,
+      standardAudioMaxPer24Hours: 3,
+      standardMaxActive: 1,
+      globalMaxActive: 8,
+      audioMaxPreprocessing: 1
+    });
     http.expectNone(`${environment.apiBaseUrl}/standard-session/csrf`);
   });
 

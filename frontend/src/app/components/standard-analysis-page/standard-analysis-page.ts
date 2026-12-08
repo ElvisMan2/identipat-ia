@@ -2,6 +2,7 @@ import { ChangeDetectorRef, Component, EventEmitter, Input, OnChanges, OnDestroy
 import { DOCUMENT } from '@angular/common';
 import { FormGroup, ReactiveFormsModule } from '@angular/forms';
 import { LegalDocument } from '../../services/legal-document.service';
+import { PdfAnalysisLimits } from '../../services/standard-analysis.service';
 import { TrustFooter } from '../trust-footer/trust-footer';
 
 @Component({
@@ -30,9 +31,11 @@ export class StandardAnalysisPageComponent implements OnChanges, OnDestroy {
   @Input() legalDateLabel = (_value: string | null | undefined): string => '';
   @Input() selectedPdf: File | null = null;
   @Input() pdfErrorMessage = '';
+  @Input() pdfAnalysisLimits: PdfAnalysisLimits | null = null;
   @Input() pdfAnalysisLimitsAvailable = false;
   @Input() pdfLimitsLoading = false;
   @Input() pdfLimitsError = '';
+  @Input() standardSessionAnalysisLimit = 3;
   @Input() selectedAudio: File | null = null;
   @Input() selectedImage: File | null = null;
   @Input() imageErrorMessage = '';

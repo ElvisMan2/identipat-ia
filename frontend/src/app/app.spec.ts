@@ -1040,6 +1040,16 @@ describe('App', () => {
       tokenType: 'Bearer',
       accessToken: 'test-token'
     });
+    httpTesting.expectOne(`${environment.apiBaseUrl}/analyses/pdf/limits`).flush({
+      maxFileSizeBytes: 10 * 1024 * 1024,
+      maxPages: 50,
+      standardMaxPerHour: 3,
+      standardMaxPer24Hours: 10,
+      standardAudioMaxPer24Hours: 3,
+      standardMaxActive: 1,
+      globalMaxActive: 8,
+      audioMaxPreprocessing: 1
+    });
     fixture.detectChanges();
 
     expect(app.view()).toBe('standard-analysis');
@@ -1166,6 +1176,16 @@ describe('App', () => {
     httpTesting.expectOne(`${environment.apiBaseUrl}/standard-sessions`).flush({
       status: 'ACTIVE', expiresAt: '', absoluteExpiresAt: '', consentRequired: false
     });
+    httpTesting.expectOne(`${environment.apiBaseUrl}/analyses/pdf/limits`).flush({
+      maxFileSizeBytes: 10 * 1024 * 1024,
+      maxPages: 50,
+      standardMaxPerHour: 3,
+      standardMaxPer24Hours: 10,
+      standardAudioMaxPer24Hours: 3,
+      standardMaxActive: 1,
+      globalMaxActive: 8,
+      audioMaxPreprocessing: 1
+    });
 
     expect(app.standardAccessState()).toBe('READY');
     expect(app.view()).toBe('standard-analysis');
@@ -1191,7 +1211,13 @@ describe('App', () => {
     await new Promise(resolve => setTimeout(resolve, 0));
     httpTesting.expectOne(`${environment.apiBaseUrl}/analyses/pdf/limits`).flush({
       maxFileSizeBytes: 10 * 1024 * 1024,
-      maxPages: 50
+      maxPages: 50,
+      standardMaxPerHour: 3,
+      standardMaxPer24Hours: 10,
+      standardAudioMaxPer24Hours: 3,
+      standardMaxActive: 1,
+      globalMaxActive: 8,
+      audioMaxPreprocessing: 1
     });
 
     app.submitAnalysis();
@@ -1230,7 +1256,7 @@ describe('App', () => {
     );
     fixture.detectChanges();
 
-    expect(app.pdfLimitsError()).toContain('No se pudieron cargar los límites actuales del PDF');
+    expect(app.pdfLimitsError()).toContain('No se pudieron cargar los límites actuales de análisis');
     app.submitAnalysis();
     httpTesting.expectNone(`${environment.apiBaseUrl}/standard-session/csrf`);
     httpTesting.expectNone(`${environment.apiBaseUrl}/analyses/pdf`);
@@ -1238,18 +1264,42 @@ describe('App', () => {
     app.retryPdfAnalysisLimits();
     httpTesting.expectOne(`${environment.apiBaseUrl}/analyses/pdf/limits`).flush({
       maxFileSizeBytes: 8 * 1024 * 1024,
-      maxPages: 25
+      maxPages: 25,
+      standardMaxPerHour: 3,
+      standardMaxPer24Hours: 10,
+      standardAudioMaxPer24Hours: 3,
+      standardMaxActive: 1,
+      globalMaxActive: 8,
+      audioMaxPreprocessing: 1
     });
     fixture.detectChanges();
 
     expect(app.pdfLimitsError()).toBe('');
-    expect(app.pdfAnalysisLimits()).toEqual({ maxFileSizeBytes: 8 * 1024 * 1024, maxPages: 25 });
+    expect(app.pdfAnalysisLimits()).toEqual({
+      maxFileSizeBytes: 8 * 1024 * 1024,
+      maxPages: 25,
+      standardMaxPerHour: 3,
+      standardMaxPer24Hours: 10,
+      standardAudioMaxPer24Hours: 3,
+      standardMaxActive: 1,
+      globalMaxActive: 8,
+      audioMaxPreprocessing: 1
+    });
   });
 
   it('should translate controlled PDF submission errors to Spanish', () => {
     const fixture = TestBed.createComponent(App);
     const app = fixture.componentInstance;
-    app.pdfAnalysisLimits.set({ maxFileSizeBytes: 8 * 1024 * 1024, maxPages: 25 });
+    app.pdfAnalysisLimits.set({
+      maxFileSizeBytes: 8 * 1024 * 1024,
+      maxPages: 25,
+      standardMaxPerHour: 3,
+      standardMaxPer24Hours: 10,
+      standardAudioMaxPer24Hours: 3,
+      standardMaxActive: 1,
+      globalMaxActive: 8,
+      audioMaxPreprocessing: 1
+    });
     const handler = app as unknown as {
       handleAnalysisSubmissionError(error: unknown, code: string | null): void;
     };
@@ -1284,6 +1334,16 @@ describe('App', () => {
     });
     httpTesting.expectOne(`${environment.apiBaseUrl}/standard-sessions`).flush({
       status: 'ACTIVE', expiresAt: '', absoluteExpiresAt: '', consentRequired: true
+    });
+    httpTesting.expectOne(`${environment.apiBaseUrl}/analyses/pdf/limits`).flush({
+      maxFileSizeBytes: 10 * 1024 * 1024,
+      maxPages: 50,
+      standardMaxPerHour: 3,
+      standardMaxPer24Hours: 10,
+      standardAudioMaxPer24Hours: 3,
+      standardMaxActive: 1,
+      globalMaxActive: 8,
+      audioMaxPreprocessing: 1
     });
     httpTesting.expectOne(`${environment.apiBaseUrl}/legal-document`).flush({
       documentId: 'legal-a', title: 'Legal A', contentHtml: '<p>A</p>', contentHash: 'hash-a', updatedAt: '2026-11-03T05:00:00Z'

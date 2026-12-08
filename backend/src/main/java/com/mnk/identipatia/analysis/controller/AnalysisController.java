@@ -1,6 +1,7 @@
 package com.mnk.identipatia.analysis.controller;
 
 import com.mnk.identipatia.analysis.config.AnalysisProperties;
+import com.mnk.identipatia.analysis.config.AnalysisAdmissionProperties;
 import com.mnk.identipatia.analysis.dto.AnalysisCreatedResponse;
 import com.mnk.identipatia.analysis.dto.AnalysisResponse;
 import com.mnk.identipatia.analysis.dto.PdfLimitsResponse;
@@ -39,12 +40,14 @@ public class AnalysisController {
     private final AnalysisApplicationService service;
     private final AnalysisAccessResolver accessResolver;
     private final AnalysisProperties properties;
+    private final AnalysisAdmissionProperties admissionProperties;
 
     public AnalysisController(AnalysisApplicationService service, AnalysisAccessResolver accessResolver,
-            AnalysisProperties properties) {
+            AnalysisProperties properties, AnalysisAdmissionProperties admissionProperties) {
         this.service = service;
         this.accessResolver = accessResolver;
         this.properties = properties;
+        this.admissionProperties = admissionProperties;
     }
 
     @PostMapping("/text")
@@ -76,14 +79,22 @@ public class AnalysisController {
     }
 
     @GetMapping("/pdf/limits")
-    @Operation(summary = "Consultar límites configurados para PDF",
-            description = "Devuelve los límites de tamaño y páginas aplicados por el backend al análisis PDF.")
+    @Operation(summary = "Consultar límites configurados para análisis",
+            description = "Devuelve los límites de PDF y de admisión aplicados por el backend para STANDARD y ADMIN.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Límites configurados para PDF")
     })
     public ResponseEntity<PdfLimitsResponse> getPdfLimits() {
         AnalysisProperties.Pdf pdf = properties.pdf();
-        return ResponseEntity.ok(new PdfLimitsResponse(pdf.maxFileSizeBytes(), pdf.maxPages()));
+        return ResponseEntity.ok(new PdfLimitsResponse(
+                pdf.maxFileSizeBytes(),
+                pdf.maxPages(),
+                admissionProperties.standardMaxPerHour(),
+                admissionProperties.standardMaxPer24Hours(),
+                admissionProperties.standardAudioMaxPer24Hours(),
+                admissionProperties.standardMaxActive(),
+                admissionProperties.globalMaxActive(),
+                admissionProperties.audioMaxPreprocessing()));
     }
 
     @PostMapping(value = "/pdf", consumes = "multipart/form-data")

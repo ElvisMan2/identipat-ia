@@ -265,6 +265,7 @@ export class App {
   readonly showEditModal = signal(false);
   readonly adminSection = signal<'users' | 'predictions' | 'profile' | 'settings'>('predictions');
   readonly view = signal<'home' | 'registration' | 'login' | 'standard-analysis' | 'standard-result' | 'admin-login' | 'admin' | 'legal'>('home');
+  readonly standardSessionAnalysisLimit = standardPredictionLimit;
   readonly checkingDocument = signal(false);
   readonly standardAccessPending = signal(false);
   readonly adminLoginPending = signal(false);
@@ -703,6 +704,7 @@ export class App {
     this.diagnosticReport.set(null);
     this.analysisGuidance.set(null);
     this.view.set('standard-analysis');
+    this.loadPdfAnalysisLimits();
     this.scrollToTop();
     if (session.consentRequired) {
       this.loadConsentDocument();
@@ -933,6 +935,7 @@ export class App {
       this.standardAccessState.set('READY');
     }
     this.view.set('standard-analysis');
+    this.loadPdfAnalysisLimits();
     this.scrollToTop();
   }
 
@@ -974,6 +977,7 @@ export class App {
           this.analysisForm.reset({ description: '' });
           this.analysisMessage.set('');
           this.view.set('standard-analysis');
+          this.loadPdfAnalysisLimits();
           this.scrollToTop();
         });
       },
@@ -2638,8 +2642,17 @@ export class App {
     this.standardAnalysisService.getPdfAnalysisLimits().subscribe({
       next: limits => {
         this.pdfLimitsLoading.set(false);
-        if (!Number.isSafeInteger(limits.maxFileSizeBytes) || limits.maxFileSizeBytes < 1
-            || !Number.isSafeInteger(limits.maxPages) || limits.maxPages < 1) {
+        const values = [
+          limits.maxFileSizeBytes,
+          limits.maxPages,
+          limits.standardMaxPerHour,
+          limits.standardMaxPer24Hours,
+          limits.standardAudioMaxPer24Hours,
+          limits.standardMaxActive,
+          limits.globalMaxActive,
+          limits.audioMaxPreprocessing
+        ];
+        if (values.some(value => !Number.isSafeInteger(value) || value < 1)) {
           this.pdfLimitsError.set('No se pudieron cargar límites válidos para procesar el PDF. Inténtalo nuevamente.');
           return;
         }
@@ -2648,9 +2661,7 @@ export class App {
       },
       error: () => {
         this.pdfLimitsLoading.set(false);
-        if (this.selectedPdf()) {
-          this.pdfLimitsError.set('No se pudieron cargar los límites actuales del PDF. Reintenta o quita el archivo para continuar con otra modalidad.');
-        }
+        this.pdfLimitsError.set('No se pudieron cargar los límites actuales de análisis. Reintenta.');
       }
     });
   }

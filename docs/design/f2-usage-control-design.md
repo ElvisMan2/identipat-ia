@@ -143,6 +143,8 @@ Para **F2-CONSUMO-01** se establece el contrato HTTP/backend; no efectuar redise
 
 Los controles de UI nunca sustituyen la validación del backend.
 
+El endpoint existente `GET /analyses/pdf/limits` expone también las cuotas de análisis configuradas por el backend: límites STANDARD por hora, por 24 horas y para audio, análisis activos STANDARD, capacidad global y preprocesamiento concurrente de audio. Angular presenta las cuotas STANDARD o la capacidad global ADMIN debajo del campo de descripción. El límite adicional de tres análisis completados por sesión STANDARD pertenece al frontend y no forma parte de la configuración backend.
+
 ## 8. Plan de entrega
 
 ### F2-CONSUMO-01 — Backend durable (hacer ahora)

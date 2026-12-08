@@ -13,6 +13,12 @@ export interface AnalysisCreatedResponse {
 export interface PdfAnalysisLimits {
   maxFileSizeBytes: number;
   maxPages: number;
+  standardMaxPerHour: number;
+  standardMaxPer24Hours: number;
+  standardAudioMaxPer24Hours: number;
+  standardMaxActive: number;
+  globalMaxActive: number;
+  audioMaxPreprocessing: number;
 }
 
 export interface AnalysisResult {
