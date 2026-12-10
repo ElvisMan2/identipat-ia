@@ -144,7 +144,7 @@ La sesión se transporta mediante una cookie propia, no mediante un token admini
 | `HttpOnly` | Siempre. Angular no lee el token. |
 | `Secure` | Obligatorio en PROD; desactivable únicamente para HTTP local de DEV. |
 | `SameSite` | `Lax`. |
-| `Path` | Limitado a `/identipat-ia`. |
+| `Path` | `/`, para que la cookie acompañe las solicitudes a la API publicada desde la raíz. |
 | Duración | Coherente con el TTL configurado del servidor. |
 
 `SameSite` y CORS no sustituyen CSRF. Las mutaciones de sesión implementadas utilizan `CookieCsrfTokenRepository`, cookie `XSRF-TOKEN`, header `X-XSRF-TOKEN` y el patrón SPA de Spring Security 6.2.

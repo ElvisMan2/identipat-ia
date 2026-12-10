@@ -14,7 +14,7 @@ import java.util.Arrays;
 
 @Service
 public class StandardSessionCookieService {
-    public static final String COOKIE_PATH = "/identipat-ia";
+    public static final String COOKIE_PATH = "/";
 
     private final StandardSessionProperties properties;
 

@@ -62,7 +62,7 @@ docker run --detach --name "$application" --network "$network" \
   "$image" >/dev/null
 
 host_port="$(docker port "$application" 8082/tcp | sed 's/.*://')"
-base_url="http://127.0.0.1:${host_port}/identipat-ia"
+base_url="http://127.0.0.1:${host_port}"
 
 for _ in {1..60}; do
   if curl --fail --silent --show-error "$base_url/" --output "$response_dir/index.html"; then
@@ -73,7 +73,7 @@ done
 curl --fail --silent --show-error --dump-header "$response_dir/root.headers" \
   "$base_url/" --output "$response_dir/index.html"
 grep -Eiq '^Content-Type: text/html' "$response_dir/root.headers"
-grep -Fq '<base href="/identipat-ia/">' "$response_dir/index.html"
+grep -Fq '<base href="/">' "$response_dir/index.html"
 
 asset="$(grep -Eo '(src|href)="[^"]+\.(js|css)"' "$response_dir/index.html" | head -n 1 | cut -d '"' -f 2)"
 curl --fail --silent --show-error --dump-header "$response_dir/asset.headers" \
@@ -82,7 +82,7 @@ grep -Eiq '^Content-Type: (text/javascript|application/javascript|text/css)' "$r
 
 curl --fail --silent --show-error "$base_url/terminos-y-privacidad" \
   --output "$response_dir/client-route.html"
-grep -Fq '<base href="/identipat-ia/">' "$response_dir/client-route.html"
+grep -Fq '<base href="/">' "$response_dir/client-route.html"
 
 api_status="$(curl --silent --output "$response_dir/api-error" --write-out '%{http_code}' \
   "$base_url/analyses/not-an-endpoint/extra")"

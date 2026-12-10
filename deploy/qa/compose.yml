@@ -59,7 +59,7 @@ services:
     mem_limit: ${APP_MEMORY_LIMIT:-768m}
     cpus: ${APP_CPU_LIMIT:-0.75}
     healthcheck:
-      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8082/identipat-ia/"]
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8082/"]
       interval: 15s
       timeout: 5s
       retries: 10

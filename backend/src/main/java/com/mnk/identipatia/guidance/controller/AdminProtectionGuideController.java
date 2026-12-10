@@ -94,7 +94,7 @@ public class AdminProtectionGuideController {
     }
 
     private static ResponseEntity<ProtectionGuideResponse> created(ProtectionGuideResponse response) {
-        return ResponseEntity.created(URI.create("/identipat-ia/admin/protection-guides/" + response.guideId()))
+        return ResponseEntity.created(URI.create("/admin/protection-guides/" + response.guideId()))
                 .body(response);
     }
 }

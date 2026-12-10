@@ -3,7 +3,7 @@
 **Estado verificado hasta:** F1.11 backend sobre F1.10A2C/F1.1B/F1.8D
 **Última actualización:** 2 de diciembre de 2026
 
-Las rutas son relativas a `/identipat-ia`. Existen tres categorías separadas:
+Las rutas se publican desde la raíz `/`. Existen tres categorías separadas:
 
 - `PUBLIC`: no exige una capacidad de acceso; una mutación puede exigir CSRF.
 - `ADMIN_JWT`: autenticación ADMIN mediante Bearer JWT.

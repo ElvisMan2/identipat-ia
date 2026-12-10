@@ -66,7 +66,7 @@ public class AdminReportDisclaimerController {
     public ResponseEntity<ReportDisclaimerResponse> create(@RequestBody(required = false) DisclaimerUpsertRequest body,
             Authentication authentication) {
         ReportDisclaimerResponse created = service.create(body, authentication);
-        return ResponseEntity.created(URI.create("/identipat-ia/admin/report-disclaimers/" + created.id()))
+        return ResponseEntity.created(URI.create("/admin/report-disclaimers/" + created.id()))
                 .body(created);
     }
 
@@ -74,7 +74,7 @@ public class AdminReportDisclaimerController {
     @Operation(summary = "Clonar el disclaimer activo como DRAFT")
     public ResponseEntity<ReportDisclaimerResponse> cloneActive(Authentication authentication) {
         ReportDisclaimerResponse created = service.cloneActive(authentication);
-        return ResponseEntity.created(URI.create("/identipat-ia/admin/report-disclaimers/" + created.id()))
+        return ResponseEntity.created(URI.create("/admin/report-disclaimers/" + created.id()))
                 .body(created);
     }
 

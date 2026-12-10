@@ -9,7 +9,7 @@ permanecen fuera de alcance.
 
 ## Contrato HTTP
 
-`POST /identipat-ia/analyses/text` recibe únicamente `description`. Requiere la cookie
+`POST /analyses/text` recibe únicamente `description`. Requiere la cookie
 `IDENTIPAT_STANDARD_SESSION`, sesión activa, usuario STANDARD activo, aceptación para el usuario y
 hash legal vigente, y el par CSRF `XSRF-TOKEN`/`X-XSRF-TOKEN`. Si la IA está deshabilitada,
 responde `503` sin crear filas. La descripción se normaliza a Unicode NFC, finales LF y trim de
@@ -19,11 +19,11 @@ La creación guarda `Analysis(RECEIVED)` y `AnalysisInput(TEXT)` en una transacc
 
 ```text
 202 Accepted
-Location: /identipat-ia/analyses/{analysisId}
+Location: /analyses/{analysisId}
 Retry-After: 2
 ```
 
-No se llama al LLM en el hilo HTTP. `GET /identipat-ia/analyses/{analysisId}` no exige CSRF y solo
+No se llama al LLM en el hilo HTTP. `GET /analyses/{analysisId}` no exige CSRF y solo
 devuelve un análisis de la misma `session_id` activa. Un UUID inexistente o de otra sesión responde
 `404`; una sesión ausente/cerrada/expirada responde `401`. GET no vuelve a exigir el consentimiento
 vigente y nunca expone prompts, payloads del proveedor, modelo, tokens, lease ni intentos.

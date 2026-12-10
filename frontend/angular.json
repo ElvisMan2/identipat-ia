@@ -42,7 +42,7 @@
                   "with": "src/environments/environment.prod.ts"
                 }
               ],
-              "baseHref": "/identipat-ia/",
+              "baseHref": "/",
               "optimization": {
                 "fonts": {
                   "inline": false

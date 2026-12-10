@@ -8,7 +8,7 @@ permanecen separados.
 
 1. `npm ci` instala exactamente `frontend/package-lock.json`.
 2. `npm run build:prod` genera un sitio estático en `frontend/dist/identipat-ia/browser/` con
-   `baseHref=/identipat-ia/`. Angular 20.3 admite `outputMode: static`; el inlining remoto de Google
+   `baseHref=/`. Angular 20.3 admite `outputMode: static`; el inlining remoto de Google
    Fonts está desactivado para que compilar no dependa de ese endpoint.
 3. Solo el contenido de `browser/` se copia a `backend/src/main/resources/static/` dentro de la
    etapa de build.

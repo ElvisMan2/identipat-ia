@@ -97,7 +97,7 @@ cd backend
 
 Ejecuta el frontend por separado desde `frontend/` con `npm start`.
 
-La API se publica bajo `http://localhost:8082/identipat-ia` y el frontend de desarrollo utiliza su proxy local `/api`.
+La API se publica desde la raíz en `http://localhost:8082`; el frontend de desarrollo utiliza su proxy local para las rutas de API.
 
 ## Servicio de preprocesamiento
 
@@ -114,8 +114,8 @@ el flujo Compose estándar, la ejecución manual con Python 3.12 y las pruebas.
 
 Con el perfil `dev` activo, la especificación OpenAPI y Swagger UI están disponibles en:
 
-- `http://localhost:8082/identipat-ia/v3/api-docs`
-- `http://localhost:8082/identipat-ia/swagger-ui.html`
+- `http://localhost:8082/v3/api-docs`
+- `http://localhost:8082/swagger-ui.html`
 
 La colección para pruebas manuales está en `postman/identipat-api.collection.json`. Para STANDARD ejecuta **Get CSRF**, reconocimiento/registro, creación de sesión, consentimiento y luego el flujo TEXT, PDF o audio; los archivos se seleccionan manualmente. Postman conserva las cookies y guarda solo los IDs/tokens temporales necesarios. Para ADMIN configura credenciales localmente y usa **Login ADMIN and save JWT**. No versiones documentos ni grabaciones reales, PII, cookies, credenciales, JWT ni secretos.
 

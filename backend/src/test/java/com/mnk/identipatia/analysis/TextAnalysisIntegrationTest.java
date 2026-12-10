@@ -150,7 +150,7 @@ class TextAnalysisIntegrationTest {
         MvcResult replay = postAnalysis(browser, description, key)
                 .andExpect(status().isAccepted())
                 .andExpect(header().string(HttpHeaders.LOCATION,
-                        "/identipat-ia/analyses/" + id(first)))
+                        "/analyses/" + id(first)))
                 .andReturn();
 
         assertThat(json(replay)).isEqualTo(json(first));
@@ -189,7 +189,7 @@ class TextAnalysisIntegrationTest {
                 .andExpect(status().isAccepted())
                 .andExpect(header().string(HttpHeaders.RETRY_AFTER, "2"))
                 .andExpect(header().string(HttpHeaders.LOCATION,
-                        org.hamcrest.Matchers.matchesPattern("/identipat-ia/analyses/[0-9a-f-]+")))
+                        org.hamcrest.Matchers.matchesPattern("/analyses/[0-9a-f-]+")))
                 .andExpect(jsonPath("$.status").value("RECEIVED"))
                 .andReturn();
         UUID analysisId = UUID.fromString(json(post).path("analysisId").asText());
@@ -252,8 +252,7 @@ class TextAnalysisIntegrationTest {
                 .andExpect(jsonPath("$.provider").doesNotExist())
                 .andExpect(jsonPath("$.invocations").doesNotExist());
 
-        mockMvc.perform(get("/identipat-ia/analyses/{analysisId}/report", analysisId)
-                        .contextPath("/identipat-ia")
+        mockMvc.perform(get("/analyses/{analysisId}/report", analysisId)
                         .cookie(browser.session(), browser.csrf().cookie())
                         .header("X-XSRF-TOKEN", browser.csrf().token())
                         .accept(MediaType.APPLICATION_JSON))
@@ -264,8 +263,7 @@ class TextAnalysisIntegrationTest {
                 .andExpect(jsonPath("$.disclaimer.version").value(2))
                 .andExpect(jsonPath("$.sessionId").doesNotExist())
                 .andExpect(jsonPath("$.userId").doesNotExist());
-        mockMvc.perform(get("/identipat-ia/analyses/{analysisId}/report.pdf", analysisId)
-                        .contextPath("/identipat-ia")
+        mockMvc.perform(get("/analyses/{analysisId}/report.pdf", analysisId)
                         .cookie(browser.session(), browser.csrf().cookie())
                         .header("X-XSRF-TOKEN", browser.csrf().token())
                         .accept(MediaType.APPLICATION_PDF))
@@ -274,8 +272,7 @@ class TextAnalysisIntegrationTest {
                 .andExpect(header().string("X-Content-Type-Options", "nosniff"))
                 .andExpect(result -> assertThat(result.getResponse().getContentAsByteArray())
                         .startsWith('%', 'P', 'D', 'F', '-'));
-        mockMvc.perform(get("/identipat-ia/analyses/{analysisId}/guidance", analysisId)
-                        .contextPath("/identipat-ia")
+        mockMvc.perform(get("/analyses/{analysisId}/guidance", analysisId)
                         .cookie(browser.session())
                         .accept(MediaType.APPLICATION_JSON))
                 .andExpect(status().isOk())
@@ -291,16 +288,14 @@ class TextAnalysisIntegrationTest {
         mockMvc.perform(get("/analyses/{analysisId}/guidance", analysisId).cookie(other.session()))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("ANALYSIS_NOT_FOUND"));
-        mockMvc.perform(get("/identipat-ia/analyses/{analysisId}/report.pdf", analysisId)
-                        .contextPath("/identipat-ia")
+        mockMvc.perform(get("/analyses/{analysisId}/report.pdf", analysisId)
                         .cookie(other.session(), other.csrf().cookie())
                         .header("X-XSRF-TOKEN", other.csrf().token())
                         .accept(MediaType.APPLICATION_PDF))
                 .andExpect(status().isNotFound())
                 .andExpect(header().string(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE))
                 .andExpect(jsonPath("$.code").value("ANALYSIS_NOT_FOUND"));
-        mockMvc.perform(get("/identipat-ia/analyses/{analysisId}/report.pdf", analysisId)
-                        .contextPath("/identipat-ia")
+        mockMvc.perform(get("/analyses/{analysisId}/report.pdf", analysisId)
                         .accept(MediaType.APPLICATION_PDF))
                 .andExpect(status().isUnauthorized())
                 .andExpect(header().string(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE))
@@ -308,8 +303,7 @@ class TextAnalysisIntegrationTest {
         mockMvc.perform(get("/analyses/{analysisId}/guidance", analysisId))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("STANDARD_SESSION_REQUIRED"));
-        mockMvc.perform(get("/identipat-ia/analyses/{analysisId}/report.pdf", analysisId)
-                        .contextPath("/identipat-ia")
+        mockMvc.perform(get("/analyses/{analysisId}/report.pdf", analysisId)
                         .cookie(browser.session(), browser.csrf().cookie())
                         .header("X-XSRF-TOKEN", browser.csrf().token())
                         .header(HttpHeaders.AUTHORIZATION, "Bearer manipulated-token")
@@ -360,8 +354,7 @@ class TextAnalysisIntegrationTest {
         doThrow(new IllegalStateException("synthetic renderer failure"))
                 .when(pdfRenderer).render(any());
 
-        mockMvc.perform(get("/identipat-ia/analyses/{analysisId}/report.pdf", analysisId)
-                        .contextPath("/identipat-ia")
+        mockMvc.perform(get("/analyses/{analysisId}/report.pdf", analysisId)
                         .cookie(browser.session(), browser.csrf().cookie())
                         .header("X-XSRF-TOKEN", browser.csrf().token())
                         .accept(MediaType.APPLICATION_PDF))

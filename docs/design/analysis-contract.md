@@ -20,11 +20,7 @@ Este documento define el contrato externo vigente para:
 
 También establece la forma en que PDF y audio deberán incorporarse posteriormente sin crear un dominio paralelo.
 
-Todas las rutas son relativas al context path:
-
-```text
-/identipat-ia
-```
+Todas las rutas de la API se publican desde la raíz, por ejemplo `/analyses/text`.
 
 ## 2. Principios del contrato
 
@@ -44,7 +40,7 @@ Todas las rutas son relativas al context path:
 
 ### 3.1 Cookies y credenciales
 
-El navegador debe incluir credenciales en las solicitudes que utilicen la sesión STANDARD. En producción, la cookie de sesión es `HttpOnly`, `Secure`, `SameSite=Lax` y está limitada al path `/identipat-ia`.
+El navegador debe incluir credenciales en las solicitudes que utilicen la sesión STANDARD. En producción, la cookie de sesión es `HttpOnly`, `Secure`, `SameSite=Lax` y está limitada al path `/`.
 
 Angular no lee el token de sesión. Java lo obtiene exclusivamente desde la cookie `IDENTIPAT_STANDARD_SESSION`.
 
@@ -177,7 +173,7 @@ Solo se admiten `doi` y `doiType`, ambos no vacíos. Un campo adicional provoca 
 Respuesta `201 Created`:
 
 ```http
-Set-Cookie: IDENTIPAT_STANDARD_SESSION=<token-opaco>; Path=/identipat-ia; HttpOnly; SameSite=Lax
+Set-Cookie: IDENTIPAT_STANDARD_SESSION=<token-opaco>; Path=/; HttpOnly; SameSite=Lax
 ```
 
 ```json
@@ -358,7 +354,7 @@ El backend selecciona primero el modo con precedencia Bearer y luego:
 Respuesta `202 Accepted`:
 
 ```http
-Location: /identipat-ia/analyses/6e3e61f1-0bae-40bc-8c6f-4511b0bb7011
+Location: /analyses/6e3e61f1-0bae-40bc-8c6f-4511b0bb7011
 Retry-After: <segundos-configurados-de-polling>
 ```
 

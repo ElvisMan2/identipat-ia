@@ -119,7 +119,7 @@ class StandardSessionIntegrationTest {
         assertThat(standard).isNotNull();
         assertThat(standard.isHttpOnly()).isTrue();
         assertThat(standard.getSecure()).isFalse();
-        assertThat(standard.getPath()).isEqualTo("/identipat-ia");
+        assertThat(standard.getPath()).isEqualTo("/");
         assertThat(created.getResponse().getHeader(HttpHeaders.SET_COOKIE)).contains("SameSite=Lax");
         assertThat(created.getResponse().getContentAsString()).doesNotContain(standard.getValue());
 
@@ -142,7 +142,7 @@ class StandardSessionIntegrationTest {
                 .andExpect(status().isNoContent()).andReturn();
         assertThat(closed.getResponse().getHeaders(HttpHeaders.SET_COOKIE))
                 .anySatisfy(value -> assertThat(value)
-                        .contains("IDENTIPAT_STANDARD_SESSION=", "Max-Age=0", "Path=/identipat-ia"));
+                        .contains("IDENTIPAT_STANDARD_SESSION=", "Max-Age=0", "Path=/"));
         mockMvc.perform(get("/standard-session").cookie(standard))
                 .andExpect(status().isUnauthorized());
     }
@@ -255,7 +255,7 @@ class StandardSessionIntegrationTest {
         assertThat(rotated.getCloseReason()).isEqualTo(StandardSessionCloseReason.ROTATED);
         assertThat(untouched.getStatus()).isEqualTo(StandardSessionStatus.ACTIVE);
         assertThat(replacement.getResponse().getHeaders(HttpHeaders.SET_COOKIE))
-                .anySatisfy(value -> assertThat(value).contains("Max-Age=0", "Path=/identipat-ia"));
+                .anySatisfy(value -> assertThat(value).contains("Max-Age=0", "Path=/"));
         createSession(user, csrf, new Cookie("IDENTIPAT_STANDARD_SESSION", "invalid-token"));
     }
 

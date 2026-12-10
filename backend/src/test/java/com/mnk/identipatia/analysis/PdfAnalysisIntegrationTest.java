@@ -186,7 +186,7 @@ class PdfAnalysisIntegrationTest {
                 .andExpect(status().isAccepted())
                 .andExpect(header().string(HttpHeaders.RETRY_AFTER, "2"))
                 .andExpect(header().string(HttpHeaders.LOCATION,
-                        org.hamcrest.Matchers.matchesPattern("/identipat-ia/analyses/[0-9a-f-]+")))
+                        org.hamcrest.Matchers.matchesPattern("/analyses/[0-9a-f-]+")))
                 .andExpect(jsonPath("$.status").value("RECEIVED"))
                 .andReturn();
         UUID analysisId = id(created);

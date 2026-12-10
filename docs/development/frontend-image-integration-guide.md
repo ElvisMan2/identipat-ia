@@ -41,13 +41,13 @@ Se requiere un `.env` local correctamente configurado, Docker Desktop operativo 
 
 Los scripts lanzan el servicio Python; **no** debe levantarse manualmente otro proceso en el mismo puerto 8090. La ruta Swagger local, usando el puerto por defecto, es:
 
-`http://localhost:8082/identipat-ia/swagger-ui/index.html`
+`http://localhost:8082/swagger-ui/index.html`
 
 **Importante:** `backend/src/main/resources/application.yml` conserva `enabled: ${ANALYSIS_IMAGE_ENABLED:false}`. La modalidad queda habilitada por los **scripts DEV**, no de forma global para QA o producción. Si Java se inicia por otra vía sin esa variable, la ruta responderá `503 IMAGE_ANALYSIS_UNAVAILABLE`.
 
 ## 3. Contrato HTTP público
 
-`environment.apiBaseUrl` ya es `/identipat-ia`; no duplicar el prefijo.
+`environment.apiBaseUrl` es `''`; las rutas de API comienzan desde `/`, sin prefijo adicional.
 
 | Acción | Método | Ruta relativa a `apiBaseUrl` |
 |---|---|---|
@@ -63,7 +63,7 @@ El endpoint de imágenes **no es streaming**: el `POST` devuelve `202` cuando el
 ### 3.1 Solicitud multipart
 
 ```http
-POST /identipat-ia/analyses/image
+POST /analyses/image
 Idempotency-Key: <UUID-v4-canónico>
 Content-Type: multipart/form-data; boundary=<generado-por-el-navegador>
 ```
@@ -91,7 +91,7 @@ HTTP **`202 Accepted`**, ejemplo ilustrativo:
 
 Headers relevantes:
 
-- `Location: /identipat-ia/analyses/{analysisId}`
+- `Location: /analyses/{analysisId}`
 - `Retry-After: <segundos>` (frecuencia recomendada de consulta, por defecto alrededor de 2 s).
 
 El `analysisId` se obtiene del **body** y alimenta los mecanismos actuales de polling/reanudación. El `202` no implica que Gemini haya concluido.
@@ -166,7 +166,7 @@ createImageAnalysis(
 Después del `202`, consultar la ruta ya existente:
 
 ```http
-GET /identipat-ia/analyses/{analysisId}
+GET /analyses/{analysisId}
 ```
 
 Estados posibles: `RECEIVED`, `PREPROCESSING`, `ANALYZING`, `COMPLETED`, `FAILED`.

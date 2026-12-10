@@ -200,7 +200,7 @@ public class AnalysisController {
     private ResponseEntity<AnalysisCreatedResponse> accepted(AnalysisCreatedResponse created) {
         long retryAfter = Math.max(1, properties.pollInterval().toSeconds());
         return ResponseEntity.accepted()
-                .location(URI.create("/identipat-ia/analyses/" + created.analysisId()))
+                .location(URI.create("/analyses/" + created.analysisId()))
                 .header(HttpHeaders.RETRY_AFTER, Long.toString(retryAfter))
                 .body(created);
     }

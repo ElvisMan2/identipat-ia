@@ -30,7 +30,7 @@ Fuentes: `backend/src/main/java/com/mnk/identipatia/analysis/{controller,service
 
 ## 3. Contrato público del endpoint (objetivo de Fase 1)
 
-**Ruta:** `POST /identipat-ia/analyses/image` (el controller declara `/analyses/image` dentro del contexto Spring `/identipat-ia`).  
+**Ruta:** `POST /analyses/image` (el controller declara `/analyses/image`).
 **Content-Type:** `multipart/form-data`.  
 **Parámetros:**
 
@@ -45,7 +45,7 @@ Fuentes: `backend/src/main/java/com/mnk/identipatia/analysis/{controller,service
 - ADMIN: Bearer JWT, mismos límites de visibilidad que las otras modalidades.
 - No permitir rutas directas Angular → Python o Angular → Gemini.
 
-**Admisión exitosa (disponible al completar Fase 2):** `202 Accepted`, body `AnalysisCreatedResponse` existente (`analysisId`, `status=RECEIVED`, `createdAt`), header `Location=/identipat-ia/analyses/{id}`, `Retry-After` igual al existente. Consultar con `GET /analyses/{analysisId}` y consumir el resultado/reportes actuales. `inputType=IMAGE` en la respuesta.
+**Admisión exitosa (disponible al completar Fase 2):** `202 Accepted`, body `AnalysisCreatedResponse` existente (`analysisId`, `status=RECEIVED`, `createdAt`), header `Location=/analyses/{id}`, `Retry-After` igual al existente. Consultar con `GET /analyses/{analysisId}` y consumir el resultado/reportes actuales. `inputType=IMAGE` en la respuesta.
 
 **Disponibilidad en Fase 1:** aun existiendo la ruta, **503 `IMAGE_ANALYSIS_UNAVAILABLE`** por bandera desactivada o dependencias de tratamiento multimodal no disponibles; no se consumen cuotas ni se escribe una fila de análisis. Un doble de prueba que simule todas las dependencias permite verificar el camino `202` en tests, no en QA real.
 

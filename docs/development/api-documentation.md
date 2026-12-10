@@ -4,8 +4,8 @@
 
 La API se documenta en tiempo de ejecución con `springdoc-openapi-starter-webmvc-ui` 2.5.0, compatible con Spring Boot 3.2.x. La especificación es la fuente de contrato para las rutas reales del backend y está disponible, con el perfil `dev`, en:
 
-- OpenAPI JSON: `http://localhost:8082/identipat-ia/v3/api-docs`
-- Swagger UI: `http://localhost:8082/identipat-ia/swagger-ui.html`
+- OpenAPI JSON: `http://localhost:8082/v3/api-docs`
+- Swagger UI: `http://localhost:8082/swagger-ui.html`
 
 `dev` y `test` habilitan OpenAPI/Swagger. `prod` mantiene ambos deshabilitados por defecto mediante `springdoc.api-docs.enabled=false` y `springdoc.swagger-ui.enabled=false`.
 

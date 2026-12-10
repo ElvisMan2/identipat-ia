@@ -13,9 +13,9 @@ Evitar que solicitudes concurrentes, automatización o errores de usuario consum
 
 El código existente (revisado sobre `develop` posterior al PR #34) realiza:
 
-- `POST /identipat-ia/analyses/text`: valida y persiste `Analysis(RECEIVED)` + `AnalysisInput` antes de responder `202`; el `AnalysisWorker` procesa después.
-- `POST /identipat-ia/analyses/pdf`: valida archivo, llama a `PreprocessingServiceClient.extractPdf()` y **solo después** persiste el análisis.
-- `POST /identipat-ia/analyses/audio`: valida archivo, llama a `PreprocessingServiceClient.transcribeAudio()` y **solo después** persiste el análisis.
+- `POST /analyses/text`: valida y persiste `Analysis(RECEIVED)` + `AnalysisInput` antes de responder `202`; el `AnalysisWorker` procesa después.
+- `POST /analyses/pdf`: valida archivo, llama a `PreprocessingServiceClient.extractPdf()` y **solo después** persiste el análisis.
+- `POST /analyses/audio`: valida archivo, llama a `PreprocessingServiceClient.transcribeAudio()` y **solo después** persiste el análisis.
 - `AnalysisClaimService`: reclama trabajos con PostgreSQL `FOR UPDATE SKIP LOCKED` y lease; controla el **procesamiento**, no la **admisión de nuevas solicitudes**.
 - `AnalysisAccessResolver`: distingue STANDARD con sesión/cookie/CSRF y ADMIN con JWT; ambos usan los mismos endpoints de creación.
 - `GlobalExceptionHandler`: publica errores JSON con `code`, pero no dispone aún de un contrato específico `Retry-After` para rechazos por capacidad/cuota.

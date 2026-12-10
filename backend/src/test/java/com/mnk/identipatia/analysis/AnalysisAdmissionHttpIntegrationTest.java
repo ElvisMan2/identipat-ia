@@ -123,7 +123,7 @@ class AnalysisAdmissionHttpIntegrationTest {
                 "Descripción técnica suficientemente extensa para una admisión STANDARD.")
                 .andExpect(status().isAccepted())
                 .andExpect(header().string(HttpHeaders.LOCATION,
-                        org.hamcrest.Matchers.matchesPattern("/identipat-ia/analyses/[0-9a-f-]+")))
+                        org.hamcrest.Matchers.matchesPattern("/analyses/[0-9a-f-]+")))
                 .andExpect(header().string(HttpHeaders.RETRY_AFTER, "2"))
                 .andExpect(jsonPath("$.status").value("RECEIVED"))
                 .andReturn();

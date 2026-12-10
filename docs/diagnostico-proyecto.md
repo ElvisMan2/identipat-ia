@@ -15,13 +15,13 @@ El proyecto todavía no está listo para exponerse fuera de un entorno controlad
 
 | Capa | Tecnología / estado |
 | --- | --- |
-| Backend | Java 21 declarado, Spring Boot 3.2.12, Maven y API REST bajo `/identipat-ia` |
+| Backend | Java 21 declarado, Spring Boot 3.2.12, Maven y API REST publicada desde `/` |
 | Persistencia | Spring Data JPA + PostgreSQL 16; volumen persistente de Docker |
 | Infraestructura local | Docker Compose con PostgreSQL en `localhost:5433` y pgAdmin en `localhost:5050` |
 | Seguridad | Spring Security sin sesión, BCrypt y JWT con JJWT 0.12.6 |
 | Mapeo | MapStruct 1.5.5.Final + Lombok 1.18.32 |
 | Frontend | Angular 20.3, formularios reactivos, señales y SSR/prerender configurado |
-| Comunicación | `/api` en desarrollo mediante proxy a `http://localhost:8082/identipat-ia`; `/identipat-ia` en producción |
+| Comunicación | Rutas API desde `/` en desarrollo mediante proxy a `http://localhost:8082` y en producción |
 | Pruebas de API | Colección Postman `postman/identipat-api.collection.json` con 25 escenarios |
 
 El backend concentra el CRUD y el login en `/users`. Solo los usuarios cuyo `userType` es `ADMIN` pueden autenticarse; el JWT identifica al usuario por DOI y las autorizaciones se reconstruyen consultando la base de datos en cada petición autenticada. El frontend sigue siendo una pantalla única de mantenimiento y no implementa el flujo de autenticación.
@@ -70,7 +70,7 @@ El backend concentra el CRUD y el login en `/users`. Solo los usuarios cuyo `use
 | --- | --- | --- |
 | Inspección de estructura, configuración y código | Realizada | Incluyó backend, frontend, Docker Compose, colección Postman y reglas de Git. |
 | Pruebas backend (`cd backend && mvn test`) | No ejecutadas | Maven no está disponible en `PATH` y el repositorio no incluye Maven Wrapper. |
-| Build frontend de desarrollo (`npm run build:dev`) | Correcto | Angular generó el bundle en `frontend/dist/identipat-ia`. |
+| Build frontend de desarrollo (`npm run build:dev`) | Correcto | Angular generó el bundle en `frontend/dist`. |
 | Build frontend de producción (`npm run build`) | Bloqueado por entorno | Falló al descargar e incorporar las hojas de estilo de Google Fonts. |
 | Pruebas frontend (`npm test -- --watch=false --browsers=ChromeHeadless`) | No ejecutadas completamente | El bundle de pruebas compiló, pero ChromeHeadless terminó por fallos de GPU/permisos antes de ejecutar los 2 casos. |
 | Docker | Disponible parcialmente | El cliente Docker 29.7.2 está instalado; no se validó el arranque de los servicios ni la conexión a PostgreSQL. |

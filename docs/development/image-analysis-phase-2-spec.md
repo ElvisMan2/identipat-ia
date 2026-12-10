@@ -11,7 +11,7 @@
 
 ## 1. Objetivo y resultado esperado
 
-Permitir que una solicitud existente `POST /identipat-ia/analyses/image` con **exactamente una imagen JPEG/PNG y descripción opcional** pueda, cuando un entorno de desarrollo/prueba esté explícitamente habilitado:
+Permitir que una solicitud existente `POST /analyses/image` con **exactamente una imagen JPEG/PNG y descripción opcional** pueda, cuando un entorno de desarrollo/prueba esté explícitamente habilitado:
 
 1. superar validaciones preliminares de Spring Boot (F1);
 2. enviarse a un endpoint privado de Python para decodificación, orientación EXIF, saneamiento y normalización;
@@ -61,7 +61,7 @@ La ruta pública responde `202 Accepted` antes de invocar el LLM, como ya ocurre
 ## 3. Flujo extremo a extremo
 
 ```text
-POST /identipat-ia/analyses/image (Java; F1)
+POST /analyses/image (Java; F1)
    ├─ autentica / valida consentimiento / flag / provider
    ├─ verifica MIME/firma/tamaño original; canoniza descripción
    ├─ idempotency claim + reserva de admisión

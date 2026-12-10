@@ -25,7 +25,7 @@ construyen y publican en CI; no se compilan en el host QA de 1 vCPU/2 GiB.
    digests:
 
    ```dotenv
-   IDENTIPAT_IMAGE=ghcr.io/elvisman2/identipat-ia@sha256:...
+   IDENTIPAT_IMAGE=ghcr.io/elvisman2@sha256:...
    PREPROCESSING_IMAGE=ghcr.io/elvisman2/identipat-preprocessing@sha256:...
    ```
 
@@ -147,7 +147,7 @@ En los logs de Java debe observarse que Flyway valida/aplica migraciones y que S
 errores. La interfaz se verifica desde el host con:
 
 ```bash
-curl --fail http://127.0.0.1:8082/identipat-ia/
+curl --fail http://127.0.0.1:8082/
 ```
 
 ## Rollback

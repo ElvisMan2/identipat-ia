@@ -6,7 +6,7 @@ estado y las decisiones históricas de Fase 1.
 
 Referencia aprobada y versionable: `docs/development/image-analysis-phase-1-spec.md` (copia íntegra del documento aprobado).
 
-`POST /identipat-ia/analyses/image` recibe `multipart/form-data` con una parte `file` obligatoria y `description` opcional. Usa la misma resolución de acceso que texto/PDF/audio: STANDARD con sesión, CSRF y consentimiento; ADMIN con Bearer JWT. La respuesta aceptada usa `202`, `AnalysisCreatedResponse`, `Location` y `Retry-After`. `Idempotency-Key` conserva el contrato UUID v4 existente.
+`POST /analyses/image` recibe `multipart/form-data` con una parte `file` obligatoria y `description` opcional. Usa la misma resolución de acceso que texto/PDF/audio: STANDARD con sesión, CSRF y consentimiento; ADMIN con Bearer JWT. La respuesta aceptada usa `202`, `AnalysisCreatedResponse`, `Location` y `Retry-After`. `Idempotency-Key` conserva el contrato UUID v4 existente.
 
 La ruta está cerrada por defecto mediante `ANALYSIS_IMAGE_ENABLED=false`. También responde `503 IMAGE_ANALYSIS_UNAVAILABLE` si el puerto de preparación o el proveedor multimodal no están disponibles. Esta comprobación ocurre antes de crear claim de idempotencia, reserva o análisis. El adaptador productivo de Fase 1 declara indisponibilidad; habilitar solo la bandera no abre la ruta.
 

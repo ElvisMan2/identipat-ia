@@ -48,9 +48,9 @@
 
 ```sh
 # Reemplazar cada marcador solo con el dato aprobado de la ejecución CI.
-docker pull ghcr.io/elvisman2/identipat-ia@sha256:<DIGEST_APP_APROBADO>
+docker pull ghcr.io/elvisman2@sha256:<DIGEST_APP_APROBADO>
 docker pull ghcr.io/elvisman2/identipat-preprocessing@sha256:<DIGEST_PYTHON_APROBADO>
-docker image inspect ghcr.io/elvisman2/identipat-ia@sha256:<DIGEST_APP_APROBADO>
+docker image inspect ghcr.io/elvisman2@sha256:<DIGEST_APP_APROBADO>
 docker image inspect ghcr.io/elvisman2/identipat-preprocessing@sha256:<DIGEST_PYTHON_APROBADO>
 ```
 
@@ -113,7 +113,7 @@ Ejecutar POST /v1/audio/transcribe con fixture aprobado: [cliente y fixture pend
 ### 4.3 Arrancar Java y migraciones
 
 1. Confirmar disponibilidad privada de PostgreSQL y conectividad desde el contenedor Java, destino/roles aprobados y backup registrado.
-2. Arrancar la aplicación integrada con el digest aprobado después de que Python esté saludable y Whisper listo. Java sirve Angular y API en `/identipat-ia`, puerto interno 8082.
+2. Arrancar la aplicación integrada con el digest aprobado después de que Python esté saludable y Whisper listo. Java sirve Angular y API desde `/`, en el puerto interno 8082.
 3. El arranque de Spring ejecuta Flyway antes de Hibernate. Verificar logs de migración sin adjuntar entradas de usuario, prompts, respuestas ni credenciales. Hibernate debe completar `validate` sin diferencias. No ejecutar `flyway clean`, scripts manuales ni migración aislada sobre producción.
 4. Inspeccionar el resultado de V13 y compatibilidad del esquema con el release. `V13__drop_users_phone.sql` elimina una columna y no tiene una reversa automática demostrada. Si no está acreditada la compatibilidad del binario previo, mantener la aplicación detenida y activar el plan aprobado por DBA; no reintroducir datos o restaurar la misma base de forma automática.
 
@@ -126,7 +126,7 @@ Validación Flyway: [log/consulta de solo lectura aprobada por DBA; no recoger d
 
 ### 4.4 Exponer solo mediante HTTPS
 
-Proxy inverso, ruta pública, certificado, cabeceras forwarded, DNS y reglas de firewall están [PENDIENTE VALIDACIÓN OTI]. Terminar TLS en el proxy institucional aprobado y reenviar al servicio Java por red autorizada; no publicar Python ni PostgreSQL. Desde cliente autorizado confirmar certificado, cadena, hostname, redirección/HTTPS, cabeceras de seguridad, cookie `Secure`, CORS y carga de Angular bajo `/identipat-ia/`. No dar por hecho que un puerto localhost/QA es el endpoint productivo.
+Proxy inverso, ruta pública, certificado, cabeceras forwarded, DNS y reglas de firewall están [PENDIENTE VALIDACIÓN OTI]. Terminar TLS en el proxy institucional aprobado y reenviar al servicio Java por red autorizada; no publicar Python ni PostgreSQL. Desde cliente autorizado confirmar certificado, cadena, hostname, redirección/HTTPS, cabeceras de seguridad, cookie `Secure`, CORS y carga de Angular desde `/`. No dar por hecho que un puerto localhost/QA es el endpoint productivo.
 
 ## 5. Verificación de servicio
 
@@ -135,7 +135,7 @@ Guardar evidencia con fecha/hora, ambiente, SHA y digests. Usar cuentas de prueb
 | Caso | Modo de verificación | Criterio de aceptación |
 |---|---|---|
 | Integridad del release | Automatizada en CI + revisión manual de URL del run/digests | Checks del SHA elegido verdes; dos URI `@sha256:...` registradas y coincidentes con el run. |
-| UI/API por HTTPS | Manual desde red de usuario autorizada | Ruta `/identipat-ia/`, assets y ruta SPA funcionan; TLS válido; endpoint API desconocido da error API y no devuelve index SPA. |
+| UI/API por HTTPS | Manual desde red de usuario autorizada | Ruta `/`, assets y ruta SPA funcionan; TLS válido; endpoint API desconocido da error API y no devuelve index SPA. |
 | Seguridad STANDARD/ADMIN | Manual con cuentas de prueba; complementada por tests CI | STANDARD sin login/JWT; sesión activa y consentimiento requerido; acceso a análisis solo dentro de su sesión. ADMIN requiere JWT y funciones admin devuelven no autorizado sin credencial. No usar DNI/CE como contraseña. |
 | Consentimiento y disclaimer | Manual y evidencias funcionales | Consentimiento de tratamiento aparece/registra de forma separada del disclaimer orientativo; versión legal aprobada corresponde al entorno. |
 | Texto | Manual con entrada sintética y autorización para IA | Aceptación de análisis, estado asíncrono y resultado estructurado; trazas no contienen texto/respuesta. Llamada real a OpenAI solo después de aprobación de proveedor y credenciales. |

@@ -191,7 +191,7 @@ DEV apunta por defecto a PostgreSQL local en `localhost:5433`. TEST usa un Postg
 
 ## OpenAPI y Swagger
 
-Los perfiles `dev` y `test` habilitan `springdoc.api-docs` y `springdoc.swagger-ui`; `prod` los deshabilita explícitamente. No hay una variable de entorno que los active en producción por accidente. Las rutas de documentación se publican bajo el contexto de la aplicación: `/identipat-ia/v3/api-docs` y `/identipat-ia/swagger-ui.html` en desarrollo local. Consulta [api-documentation.md](api-documentation.md).
+Los perfiles `dev` y `test` habilitan `springdoc.api-docs` y `springdoc.swagger-ui`; `prod` los deshabilita explícitamente. No hay una variable de entorno que los active en producción por accidente. Las rutas de documentación se publican bajo el contexto de la aplicación: `/v3/api-docs` y `/swagger-ui.html` en desarrollo local. Consulta [api-documentation.md](api-documentation.md).
 
 ## Archivos `.env`
 
