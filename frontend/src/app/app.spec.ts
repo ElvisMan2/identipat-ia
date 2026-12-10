@@ -1546,8 +1546,8 @@ describe('App', () => {
     const app = fixture.componentInstance;
     const httpTesting = TestBed.inject(HttpTestingController);
     const image = new File(['image'], 'creation.png', { type: 'image/png' });
-    const initialDescription = validAnalysisDescription('Descripción inicial de la imagen', 20);
-    const changedDescription = validAnalysisDescription('Descripción modificada de la imagen', 20);
+    const initialDescription = 'Imagen de un producto';
+    const changedDescription = 'Texto personalizado breve';
     app.standardAccessState.set('READY');
     app.view.set('standard-analysis');
     app.onImageDropped(image);
@@ -1582,6 +1582,32 @@ describe('App', () => {
     }));
     expect((changed.request.body as FormData).get('description')).toBe(changedDescription);
     changed.error(new ProgressEvent('network error'));
+    httpTesting.verify();
+  });
+
+  it('should submit an image with the default description when the user leaves the text empty', () => {
+    const fixture = createAppWithBackendAnalysis();
+    const app = fixture.componentInstance;
+    const httpTesting = TestBed.inject(HttpTestingController);
+    const image = new File(['image'], 'creation.png', { type: 'image/png' });
+    app.standardAccessState.set('READY');
+    app.view.set('standard-analysis');
+    app.onImageDropped(image);
+    fixture.detectChanges();
+
+    (fixture.nativeElement.querySelector('app-standard-analysis-page form') as HTMLFormElement)
+      .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+
+    httpTesting.expectOne(`${environment.apiBaseUrl}/standard-session/csrf`).flush({
+      token: 'csrf',
+      headerName: 'X-XSRF-TOKEN'
+    });
+    const request = httpTesting.expectOne(`${environment.apiBaseUrl}/analyses/image`);
+    expect((request.request.body as FormData).get('description')).toBe(
+      'quiero proteger la propiedad intelectual del elemento gráfico de la imagen y de existir texto en la imagen considerarlo también en el análisis'
+    );
+    expect(app.analysisForm.controls.description.value).toBe('');
+    request.error(new ProgressEvent('network error'));
     httpTesting.verify();
   });
 

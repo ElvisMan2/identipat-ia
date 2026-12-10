@@ -2285,13 +2285,7 @@ export class App {
       this.showPdfError(this.pdfTooLargeMessage());
       return;
     }
-    if (selectedImage) {
-      const description = this.analysisForm.controls.description.value.trim();
-      if (description.split(/\s+/).filter(Boolean).length < 20) {
-        this.analysisMessage.set('Cuando adjuntas una imagen, la descripción debe tener al menos 20 palabras.');
-        return;
-      }
-    } else if (!selectedPdf && !selectedAudio && this.analysisForm.invalid) {
+    if (!selectedImage && !selectedPdf && !selectedAudio && this.analysisForm.invalid) {
       this.analysisForm.markAllAsTouched();
       return;
     }
