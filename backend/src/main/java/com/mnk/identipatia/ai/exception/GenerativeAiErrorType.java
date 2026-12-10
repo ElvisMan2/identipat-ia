@@ -7,5 +7,6 @@ public enum GenerativeAiErrorType {
     TIMEOUT,
     PROVIDER_UNAVAILABLE,
     INVALID_RESPONSE,
+    CONTENT_BLOCKED,
     PROVIDER_ERROR
 }

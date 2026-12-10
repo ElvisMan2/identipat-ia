@@ -7,6 +7,7 @@ public class GenerativeAiException extends RuntimeException {
     private final GenerativeAiErrorType type;
     private final String provider;
     private final boolean retryable;
+    private final String finishReason;
 
     public GenerativeAiException(
             GenerativeAiErrorType type,
@@ -14,10 +15,21 @@ public class GenerativeAiException extends RuntimeException {
             boolean retryable,
             String sanitizedMessage,
             Throwable cause) {
+        this(type, provider, retryable, sanitizedMessage, cause, null);
+    }
+
+    public GenerativeAiException(
+            GenerativeAiErrorType type,
+            String provider,
+            boolean retryable,
+            String sanitizedMessage,
+            Throwable cause,
+            String finishReason) {
         super(requireMessage(sanitizedMessage), cause);
         this.type = Objects.requireNonNull(type, "type must not be null");
         this.provider = requireProvider(provider);
         this.retryable = retryable;
+        this.finishReason = finishReason;
     }
 
     public GenerativeAiErrorType type() {
@@ -30,6 +42,10 @@ public class GenerativeAiException extends RuntimeException {
 
     public boolean retryable() {
         return retryable;
+    }
+
+    public String finishReason() {
+        return finishReason;
     }
 
     private static String requireProvider(String provider) {

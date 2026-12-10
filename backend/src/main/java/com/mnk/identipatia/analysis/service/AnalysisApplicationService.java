@@ -620,6 +620,9 @@ public class AnalysisApplicationService {
                     new AnalysisFailureResponse(PUBLIC_TEMPORARY_CODE, PUBLIC_TEMPORARY_MESSAGE);
             case AI_INVALID_RESPONSE -> new AnalysisFailureResponse(
                     "ANALYSIS_INVALID_RESULT", "El proveedor devolvió un resultado que no pudo ser validado.");
+            case AI_CONTENT_BLOCKED -> new AnalysisFailureResponse(
+                    "ANALYSIS_CONTENT_RESTRICTED",
+                    "No fue posible completar el análisis porque el servicio de inteligencia artificial restringió el procesamiento de esta solicitud. Puedes revisar su contenido o consultar los canales oficiales de orientación.");
             case AI_AUTHENTICATION, AI_INVALID_REQUEST -> new AnalysisFailureResponse(
                     "ANALYSIS_CONFIGURATION_ERROR", "El análisis no está disponible por un problema de configuración.");
             case PDF_DOCUMENT_UNAVAILABLE -> new AnalysisFailureResponse(

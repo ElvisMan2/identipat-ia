@@ -663,6 +663,53 @@ class TextAnalysisIntegrationTest {
     }
 
     @Test
+    void contentBlockFailsOnceAndPublishesNeutralFailure() throws Exception {
+        Browser browser = acceptedBrowser();
+        UUID analysisId = id(postAnalysis(browser, "Descripción técnica suficiente con dato centinela PRIVADO.")
+                .andReturn());
+        when(provider.generate(any())).thenThrow(contentBlocked("SAFETY", true));
+
+        assertThat(worker.processOneSynchronously()).isTrue();
+        assertThat(worker.processOneSynchronously()).isFalse();
+        Analysis analysis = analysisRepository.findById(analysisId).orElseThrow();
+        assertThat(analysis.getStatus()).isEqualTo(AnalysisStatus.FAILED);
+        assertThat(analysis.getFailureCode()).isEqualTo("AI_CONTENT_BLOCKED");
+        assertThat(analysis.getNextAttemptAt()).isNull();
+        AiInvocation invocation = invocationRepository.findAllByAnalysisIdOrderByAttemptNumber(analysisId).getFirst();
+        assertThat(invocation.getStatus()).isEqualTo(AiInvocationStatus.FAILED);
+        assertThat(invocation.getErrorCode()).isEqualTo("AI_CONTENT_BLOCKED");
+        assertThat(invocation.getRetryable()).isFalse();
+        assertThat(invocation.getFinishReason()).isEqualTo("SAFETY");
+        getAnalysis(browser, analysisId)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.failure.code").value("ANALYSIS_CONTENT_RESTRICTED"))
+                .andExpect(jsonPath("$.failure.message").value(
+                        "No fue posible completar el análisis porque el servicio de inteligencia artificial restringió el procesamiento de esta solicitud. Puedes revisar su contenido o consultar los canales oficiales de orientación."))
+                .andExpect(jsonPath("$.result").isEmpty());
+        assertThat(invocation.getErrorMessage()).doesNotContain("PRIVADO", "secret", "raw response");
+    }
+
+    @Test
+    void retryableFailureFollowedByContentBlockEndsWithoutFurtherRetry() throws Exception {
+        Browser browser = acceptedBrowser();
+        UUID analysisId = id(postAnalysis(browser, "Descripción técnica suficiente para dos intentos.")
+                .andReturn());
+        when(provider.generate(any())).thenThrow(timeout(true)).thenThrow(contentBlocked(null));
+
+        assertThat(worker.processOneSynchronously()).isTrue();
+        Thread.sleep(5);
+        assertThat(worker.processOneSynchronously()).isTrue();
+        assertThat(worker.processOneSynchronously()).isFalse();
+        List<AiInvocation> invocations = invocationRepository.findAllByAnalysisIdOrderByAttemptNumber(analysisId);
+        assertThat(invocations).hasSize(2);
+        assertThat(invocations.get(0).getRetryable()).isTrue();
+        assertThat(invocations.get(1).getRetryable()).isFalse();
+        assertThat(invocations.get(1).getFinishReason()).isNull();
+        assertThat(analysisRepository.findById(analysisId).orElseThrow().getFailureCode())
+                .isEqualTo("AI_CONTENT_BLOCKED");
+    }
+
+    @Test
     void secondRetryableFailureIsTerminalAndPublicFailureIsSanitized() throws Exception {
         Browser browser = acceptedBrowser();
         UUID analysisId = id(postAnalysis(browser, "Mecanismo técnico con descripción suficiente para fallar.")
@@ -941,6 +988,15 @@ class TextAnalysisIntegrationTest {
     private static GenerativeAiException timeout(boolean retryable) {
         return new GenerativeAiException(GenerativeAiErrorType.TIMEOUT, "fake", retryable,
                 "The generative AI provider request timed out", null);
+    }
+
+    private static GenerativeAiException contentBlocked(String finishReason) {
+        return contentBlocked(finishReason, false);
+    }
+
+    private static GenerativeAiException contentBlocked(String finishReason, boolean retryable) {
+        return new GenerativeAiException(GenerativeAiErrorType.CONTENT_BLOCKED, "fake", retryable,
+                "Gemini restricted processing of the request", null, finishReason);
     }
 
     private record Csrf(Cookie cookie, String token) {

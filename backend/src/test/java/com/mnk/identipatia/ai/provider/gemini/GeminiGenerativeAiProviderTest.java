@@ -29,11 +29,15 @@ import com.mnk.identipatia.analysis.result.AnalysisResultReader;
 import com.mnk.identipatia.analysis.result.v3.AnalysisResultV3;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 
 import java.io.IOException;
 import java.net.ConnectException;
@@ -202,7 +206,7 @@ class GeminiGenerativeAiProviderTest {
     }
 
     @Test
-    void rejectsMissingMultipleAmbiguousBlockedAndIncompleteCandidates() {
+    void rejectsMissingMultipleAmbiguousAndIncompleteCandidates() {
         assertInvalidResponse(response("{\"candidates\":[]}"));
         assertInvalidResponse(response("""
                 {"candidates":[
@@ -215,15 +219,116 @@ class GeminiGenerativeAiProviderTest {
                   {"text":"%s"},{"text":"%s"}]},"finishReason":"STOP"}]}
                 """.formatted(jsonEscaped(validSmokeOutput()), jsonEscaped(validSmokeOutput()))));
         assertInvalidResponse(response("""
-                {"promptFeedback":{"blockReason":"SAFETY"},"candidates":[]}
-                """));
-        assertInvalidResponse(response("""
                 {"candidates":[{"content":{"role":"model","parts":[{"text":"%s"}]},
                   "finishReason":"MAX_TOKENS"}]}
                 """.formatted(jsonEscaped(validSmokeOutput()))));
         assertInvalidResponse(response("""
+                {"candidates":[{"content":{"role":"model","parts":[]},"finishReason":"OTHER"}]}
+                """));
+        assertInvalidResponse(response("""
                 {"candidates":[{"content":{"role":"model","parts":[]},"finishReason":"STOP"}]}
                 """));
+    }
+
+    @Test
+    void promptBlockWithoutCandidateIsNonRetryableAndHasSafeCorrelatedDiagnostics() {
+        Logger logger = (Logger) LoggerFactory.getLogger(GeminiResponseDiagnostics.class);
+        ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try (MDC.MDCCloseable analysis = MDC.putCloseable("analysisId", "00000000-0000-0000-0000-000000000001");
+                MDC.MDCCloseable attempt = MDC.putCloseable("attemptNumber", "2")) {
+            assertContentBlocked(response("""
+                    {"promptFeedback":{"blockReason":"SAFETY"},"candidates":[],
+                     "usageMetadata":{"promptTokenCount":12,"totalTokenCount":12}}
+                    """), null);
+        } finally {
+            logger.detachAppender(appender);
+        }
+        assertThat(appender.list).hasSize(1);
+        assertThat(appender.list.getFirst().getFormattedMessage())
+                .contains("analysisId=00000000-0000-0000-0000-000000000001", "attemptNumber=2",
+                        "blockReason=SAFETY", "candidateCount=0", "promptTokens=12")
+                .doesNotContain("user content", "system content", "secret", "raw response");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "RECITATION",
+            "MODEL_ARMOR", "IMAGE_SAFETY", "IMAGE_PROHIBITED_CONTENT", "IMAGE_RECITATION"})
+    void restrictiveFinishReasonIsContentBlocked(String reason) {
+        assertContentBlocked(response("""
+                {"candidates":[{"content":{"role":"model","parts":[]},"finishReason":"%s"}]}
+                """.formatted(reason)), reason);
+        assertThat(GeminiResponseDiagnostics.safeReason(reason)).isEqualTo(reason);
+    }
+
+    @Test
+    void preservesUnspecifiedPromptBlockReasonInSafeMetadata() {
+        AtomicReference<GeminiSafeResponseMetadata> captured = new AtomicReference<>();
+        GeminiGenerativeAiProvider provider = new GeminiGenerativeAiProvider(
+                new CapturingTransport(response("""
+                        {"promptFeedback":{"blockReason":"BLOCKED_REASON_UNSPECIFIED"},"candidates":[]}
+                        """)), MODEL, objectMapper, validator, captured::set);
+
+        assertThatThrownBy(() -> provider.generate(smokeRequest(GenerationOptions.defaults())))
+                .isInstanceOfSatisfying(GenerativeAiException.class, exception -> {
+                    assertThat(exception.type()).isEqualTo(GenerativeAiErrorType.CONTENT_BLOCKED);
+                    assertThat(exception.retryable()).isFalse();
+                });
+        assertThat(captured.get()).isNotNull();
+        assertThat(captured.get().blockReason()).isEqualTo("BLOCKED_REASON_UNSPECIFIED");
+        assertThat(captured.get().promptBlocked()).isTrue();
+        assertThat(captured.get().toString()).doesNotContain("user content", "system content");
+    }
+
+    @Test
+    void blockedSafetyRatingIsContentBlockedEvenWithStopFinish() {
+        assertContentBlocked(response("""
+                {"candidates":[{"content":{"role":"model","parts":[]},"finishReason":"STOP",
+                  "safetyRatings":[{"category":"HARM_CATEGORY_DANGEROUS_CONTENT",
+                    "probability":"HIGH","blocked":true}]}]}
+                """), "STOP");
+        assertContentBlocked(response("""
+                {"candidates":[{"content":{"role":"model","parts":[]},
+                  "safetyRatings":[{"category":"HARM_CATEGORY_DANGEROUS_CONTENT",
+                    "probability":"HIGH","blocked":true}]}]}
+                """), null);
+    }
+
+    @Test
+    void explicitBlockAmongMultipleCandidatesTakesPrecedenceAndLogsNoResponseText() {
+        Logger logger = (Logger) LoggerFactory.getLogger(GeminiResponseDiagnostics.class);
+        ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try (MDC.MDCCloseable analysis = MDC.putCloseable("analysisId", "00000000-0000-0000-0000-000000000002");
+                MDC.MDCCloseable attempt = MDC.putCloseable("attemptNumber", "1")) {
+            assertContentBlocked(response("""
+                    {"responseId":"credential-sentinel","candidates":[
+                      {"content":{"role":"model","parts":[{"text":"raw-response-sentinel"}]},
+                       "finishReason":"STOP"},
+                      {"content":{"role":"model","parts":[]},"finishReason":"SAFETY"}]}
+                    """), "SAFETY");
+        } finally {
+            logger.detachAppender(appender);
+        }
+        assertThat(appender.list).hasSize(1);
+        assertThat(appender.list.getFirst().getFormattedMessage())
+                .contains("analysisId=00000000-0000-0000-0000-000000000002", "attemptNumber=1",
+                        "finishReasons=[STOP, SAFETY]", "candidateCount=2")
+                .doesNotContain("raw-response-sentinel", "credential-sentinel", "user content",
+                        "system content");
+    }
+
+    private void assertContentBlocked(GenerateContentResponse response, String finishReason) {
+        assertThatThrownBy(() -> provider(new CapturingTransport(response))
+                .generate(smokeRequest(GenerationOptions.defaults())))
+                .isInstanceOfSatisfying(GenerativeAiException.class, exception -> {
+                    assertThat(exception.type()).isEqualTo(GenerativeAiErrorType.CONTENT_BLOCKED);
+                    assertThat(exception.retryable()).isFalse();
+                    assertThat(exception.finishReason()).isEqualTo(finishReason);
+                    assertThat(exception.getMessage()).doesNotContain("user content", "system content");
+                });
     }
 
     @Test
@@ -255,6 +360,7 @@ class GeminiGenerativeAiProviderTest {
                 .isInstanceOfSatisfying(GenerativeAiException.class, exception -> {
                     assertThat(exception.type()).isEqualTo(GenerativeAiErrorType.INVALID_RESPONSE);
                     assertThat(exception.retryable()).isFalse();
+                    assertThat(exception.finishReason()).isEqualTo("MAX_TOKENS");
                 });
 
         assertThat(captured.get()).isNotNull();
