@@ -319,6 +319,8 @@ export class App {
       this.showRegistration();
     } else if (currentPath === '/iniciar-sesion') {
       this.showLogin();
+    } else if (currentPath === '/predicciones') {
+      this.view.set('standard-analysis');
     } else if (currentPath.endsWith('/terminos-y-privacidad')) {
       this.view.set('legal');
       this.loadPublicLegalDocument();
@@ -332,12 +334,15 @@ export class App {
         this.showRegistration();
       } else if (path === '/iniciar-sesion' && this.view() !== 'login') {
         this.showLogin();
-      } else if (path === '/' && this.view() === 'registration') {
-        this.showHome();
-      } else if (path === '/' && this.view() === 'login') {
+      } else if (path === '/predicciones' && this.view() !== 'standard-analysis') {
+        this.view.set('standard-analysis');
+      } else if (
+        path === '/' &&
+        ['registration', 'login', 'standard-analysis', 'standard-result'].includes(this.view())
+      ) {
         this.showHome();
       }
-      if (path === '/' || path === '/registro' || path === '/iniciar-sesion') {
+      if (path === '/' || path === '/registro' || path === '/iniciar-sesion' || path === '/predicciones') {
         this.scrollToTop();
       }
     });
@@ -375,7 +380,12 @@ export class App {
       });
     }
 
-    if (currentPath === '/' || currentPath === '/registro' || currentPath === '/iniciar-sesion') {
+    if (
+      currentPath === '/' ||
+      currentPath === '/registro' ||
+      currentPath === '/iniciar-sesion' ||
+      currentPath === '/predicciones'
+    ) {
       this.scrollToTop();
     }
   }
@@ -704,6 +714,7 @@ export class App {
     this.diagnosticReport.set(null);
     this.analysisGuidance.set(null);
     this.view.set('standard-analysis');
+    void this.router.navigateByUrl('/predicciones');
     this.loadPdfAnalysisLimits();
     this.scrollToTop();
     if (session.consentRequired) {
@@ -935,6 +946,7 @@ export class App {
       this.standardAccessState.set('READY');
     }
     this.view.set('standard-analysis');
+    void this.router.navigateByUrl('/predicciones');
     this.loadPdfAnalysisLimits();
     this.scrollToTop();
   }
@@ -977,6 +989,7 @@ export class App {
           this.analysisForm.reset({ description: '' });
           this.analysisMessage.set('');
           this.view.set('standard-analysis');
+          void this.router.navigateByUrl('/predicciones');
           this.loadPdfAnalysisLimits();
           this.scrollToTop();
         });

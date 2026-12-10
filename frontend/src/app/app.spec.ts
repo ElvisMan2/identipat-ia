@@ -1,6 +1,8 @@
 import { provideZonelessChangeDetection } from '@angular/core';
+import { Location } from '@angular/common';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
+import { provideLocationMocks } from '@angular/common/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { provideRouter, Router } from '@angular/router';
@@ -44,7 +46,13 @@ describe('App', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [App],
-      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter(routes)]
+      providers: [
+        provideZonelessChangeDetection(),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideRouter(routes),
+        provideLocationMocks()
+      ]
     }).compileComponents();
   });
 
@@ -1013,6 +1021,34 @@ describe('App', () => {
     expect(app.view()).toBe('registration');
     expect(fixture.nativeElement.querySelector('.registration-form')).not.toBeNull();
     expect(app.userForm.controls.doiType.value).toBe('DNI');
+  });
+
+  it('should render predictions at /predicciones and follow browser history navigation', async () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    const router = TestBed.inject(Router);
+    fixture.detectChanges();
+
+    await router.navigateByUrl('/predicciones');
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(router.url).toBe('/predicciones');
+    expect(app.view()).toBe('standard-analysis');
+    expect(fixture.nativeElement.querySelector('app-standard-analysis-page')).not.toBeNull();
+
+    const location = TestBed.inject(Location);
+    location.back();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(router.url).toBe('/');
+    expect(app.view()).toBe('home');
+
+    location.forward();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(router.url).toBe('/predicciones');
+    expect(app.view()).toBe('standard-analysis');
   });
 
   it('should show the analysis form and admin panel access after a successful admin login', () => {
