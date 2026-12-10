@@ -32,11 +32,15 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 public class GeminiGenerativeAiProvider implements GenerativeAiProvider {
 
     public static final String PROVIDER_ID = "gemini";
     private static final String JSON_MIME_TYPE = "application/json";
+    private static final Set<String> RESTRICTIVE_FINISH_REASONS = Set.of(
+            "SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "RECITATION", "MODEL_ARMOR",
+            "IMAGE_SAFETY", "IMAGE_PROHIBITED_CONTENT", "IMAGE_RECITATION");
 
     private final GeminiTransport transport;
     private final String configuredModel;
@@ -49,7 +53,7 @@ public class GeminiGenerativeAiProvider implements GenerativeAiProvider {
             String configuredModel,
             ObjectMapper objectMapper,
             StructuredOutputValidator validator) {
-        this(transport, configuredModel, objectMapper, validator, GeminiResponseDiagnostics.disabled());
+        this(transport, configuredModel, objectMapper, validator, GeminiResponseDiagnostics.logging());
     }
 
     GeminiGenerativeAiProvider(
@@ -177,6 +181,7 @@ public class GeminiGenerativeAiProvider implements GenerativeAiProvider {
         recordSafeDiagnostics(response);
         try {
             rejectBlockedPrompt(response);
+            rejectBlockedCandidates(response);
             Candidate candidate = singleCandidate(response);
             String finishReason = finishReason(candidate);
             rejectIncompleteOrBlockedCandidate(candidate, finishReason);
@@ -211,21 +216,24 @@ public class GeminiGenerativeAiProvider implements GenerativeAiProvider {
             List<Candidate> candidates = response.candidates().orElse(List.of());
             String blockReason = response.promptFeedback()
                     .flatMap(feedback -> feedback.blockReason())
-                    .map(Object::toString)
+                    .map(reason -> GeminiResponseDiagnostics.safeReason(reason.toString()))
                     .orElse("NONE");
             boolean promptBlocked = response.promptFeedback()
                     .flatMap(feedback -> feedback.blockReason())
                     .isPresent();
             List<String> finishReasons = candidates.stream()
-                    .map(GeminiGenerativeAiProvider::finishReason)
+                    .limit(5)
+                    .map(candidate -> GeminiResponseDiagnostics.safeReason(finishReason(candidate)))
                     .toList();
             List<Integer> partCounts = candidates.stream()
+                    .limit(5)
                     .map(candidate -> candidate.content()
                             .flatMap(Content::parts)
                             .map(List::size)
                             .orElse(0))
                     .toList();
             List<Boolean> candidateBlocked = candidates.stream()
+                    .limit(5)
                     .map(candidate -> candidate.safetyRatings().orElse(List.of()).stream()
                             .anyMatch(rating -> rating.blocked().orElse(false)))
                     .toList();
@@ -250,7 +258,7 @@ public class GeminiGenerativeAiProvider implements GenerativeAiProvider {
         if (response.promptFeedback()
                 .flatMap(feedback -> feedback.blockReason())
                 .isPresent()) {
-            throw invalidResponse(null);
+            throw contentBlocked(null);
         }
     }
 
@@ -262,6 +270,17 @@ public class GeminiGenerativeAiProvider implements GenerativeAiProvider {
         return candidates.get(0);
     }
 
+    private static void rejectBlockedCandidates(GenerateContentResponse response) {
+        for (Candidate candidate : response.candidates().orElse(List.of())) {
+            String reason = candidate.finishReason().map(FinishReason::toString).orElse(null);
+            boolean blocked = candidate.safetyRatings().orElse(List.of()).stream()
+                    .anyMatch(rating -> rating.blocked().orElse(false));
+            if (blocked || (reason != null && RESTRICTIVE_FINISH_REASONS.contains(reason))) {
+                throw contentBlocked(reason);
+            }
+        }
+    }
+
     private static String finishReason(Candidate candidate) {
         return candidate.finishReason().map(FinishReason::toString)
                 .filter(value -> !value.isBlank())
@@ -270,12 +289,7 @@ public class GeminiGenerativeAiProvider implements GenerativeAiProvider {
 
     private static void rejectIncompleteOrBlockedCandidate(Candidate candidate, String finishReason) {
         if (!("STOP".equals(finishReason) || "FINISH_REASON_UNSPECIFIED".equals(finishReason))) {
-            throw invalidResponse(null);
-        }
-        boolean blocked = candidate.safetyRatings().orElse(List.of()).stream()
-                .anyMatch(rating -> rating.blocked().orElse(false));
-        if (blocked) {
-            throw invalidResponse(null);
+            throw invalidResponse(null, finishReason);
         }
     }
 
@@ -384,8 +398,17 @@ public class GeminiGenerativeAiProvider implements GenerativeAiProvider {
     }
 
     private static GenerativeAiException invalidResponse(Throwable cause) {
-        return mapped(GenerativeAiErrorType.INVALID_RESPONSE, false,
-                "The generative AI provider returned an invalid response", cause);
+        return invalidResponse(cause, null);
+    }
+
+    private static GenerativeAiException invalidResponse(Throwable cause, String finishReason) {
+        return new GenerativeAiException(GenerativeAiErrorType.INVALID_RESPONSE, PROVIDER_ID, false,
+                "The generative AI provider returned an invalid response", cause, finishReason);
+    }
+
+    private static GenerativeAiException contentBlocked(String finishReason) {
+        return new GenerativeAiException(GenerativeAiErrorType.CONTENT_BLOCKED, PROVIDER_ID, false,
+                "Gemini restricted processing of the request", null, finishReason);
     }
 
     private static GenerativeAiException providerError(Throwable cause) {

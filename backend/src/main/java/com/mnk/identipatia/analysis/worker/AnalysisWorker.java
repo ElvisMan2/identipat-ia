@@ -14,6 +14,7 @@ import com.mnk.identipatia.analysis.result.AnalysisResult;
 import com.mnk.identipatia.analysis.result.AnalysisResultReader;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -115,7 +116,12 @@ public class AnalysisWorker {
         }
 
         try {
-            GenerativeAiResponse response = provider.generate(attempt.request());
+            GenerativeAiResponse response;
+            try (MDC.MDCCloseable analysisContext = MDC.putCloseable("analysisId", analysisId.toString());
+                    MDC.MDCCloseable attemptContext = MDC.putCloseable(
+                            "attemptNumber", Integer.toString(attempt.attemptNumber()))) {
+                response = provider.generate(attempt.request());
+            }
             validator.validate(attempt.request().output(), response.structuredOutput(), provider.providerId());
             AnalysisResult result = new AnalysisResultReader(objectMapper).readCurrent(response.structuredOutput());
             attemptService.succeed(analysisId, attempt.invocationId(), workerId, response, result);
@@ -136,9 +142,13 @@ public class AnalysisWorker {
     private void completeProviderFailure(UUID analysisId, AnalysisAttemptService.AttemptContext attempt,
             GenerativeAiException exception) {
         FailureMapping mapping = map(exception.type());
+        boolean retryable = exception.type() != GenerativeAiErrorType.CONTENT_BLOCKED && exception.retryable();
+        log.info("analysis_ai_failure analysisId={} attemptNumber={} errorCode={} retryable={}",
+                analysisId, attempt.attemptNumber(), mapping.code(), retryable);
         try {
             attemptService.fail(analysisId, attempt.invocationId(), attempt.attemptNumber(), workerId,
-                    mapping.code(), mapping.status(), exception.retryable(), exception.getMessage());
+                    mapping.code(), mapping.status(), retryable, exception.getMessage(),
+                    exception.finishReason());
         } catch (AnalysisLeaseLostException ignored) {
             // Recovery owns the stale invocation after lease expiry.
         }
@@ -172,6 +182,8 @@ public class AnalysisWorker {
             case INVALID_REQUEST -> new FailureMapping(AnalysisFailureCode.AI_INVALID_REQUEST, AiInvocationStatus.FAILED);
             case INVALID_RESPONSE -> new FailureMapping(
                     AnalysisFailureCode.AI_INVALID_RESPONSE, AiInvocationStatus.INVALID_RESPONSE);
+            case CONTENT_BLOCKED -> new FailureMapping(
+                    AnalysisFailureCode.AI_CONTENT_BLOCKED, AiInvocationStatus.FAILED);
             case PROVIDER_UNAVAILABLE -> new FailureMapping(
                     AnalysisFailureCode.AI_PROVIDER_UNAVAILABLE, AiInvocationStatus.FAILED);
             case PROVIDER_ERROR -> new FailureMapping(AnalysisFailureCode.AI_PROVIDER_ERROR, AiInvocationStatus.FAILED);

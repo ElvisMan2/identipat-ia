@@ -315,12 +315,21 @@ public class AnalysisAttemptService {
     public void fail(UUID analysisId, UUID invocationId, int attemptNumber, String workerId,
             AnalysisFailureCode code, AiInvocationStatus invocationStatus,
             boolean retryable, String sanitizedMessage) {
+        fail(analysisId, invocationId, attemptNumber, workerId, code, invocationStatus,
+                retryable, sanitizedMessage, null);
+    }
+
+    @Transactional
+    public void fail(UUID analysisId, UUID invocationId, int attemptNumber, String workerId,
+            AnalysisFailureCode code, AiInvocationStatus invocationStatus,
+            boolean retryable, String sanitizedMessage, String finishReason) {
         Instant now = clock.instant();
         Analysis analysis = requireActiveLease(analysisId, workerId, now);
         AiInvocation invocation = requireStartedInvocation(invocationId, analysisId);
         invocation.setStatus(invocationStatus);
         invocation.setErrorCode(code.name());
         invocation.setErrorMessage(sanitizedMessage);
+        invocation.setFinishReason(finishReason);
         invocation.setRetryable(retryable);
         invocation.setCompletedAt(now);
 
