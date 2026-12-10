@@ -5,9 +5,9 @@ import { provideHttpClientTesting, HttpTestingController } from '@angular/common
 import { provideLocationMocks } from '@angular/common/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
-import { provideRouter, Router } from '@angular/router';
+import { NavigationEnd, provideRouter, Router } from '@angular/router';
 import { CKEditorComponent } from '@ckeditor/ckeditor5-angular';
-import { firstValueFrom, of } from 'rxjs';
+import { filter, firstValueFrom, of, take } from 'rxjs';
 import { App } from './app';
 import { AdminAnalysisService } from './services/admin-analysis.service';
 import { AdminReportDisclaimerService } from './services/admin-report-disclaimer.service';
@@ -131,8 +131,10 @@ describe('App', () => {
     });
   });
 
-  it('should open the admin panel on Predictions by default', () => {
-    const app = TestBed.createComponent(App).componentInstance;
+  it('should open the admin panel at /panel-administrador on Predictions by default', async () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    const router = TestBed.inject(Router);
     spyOn(app, 'loadUsers');
     const loadAnalyses = spyOn(app, 'loadAnalyses');
     spyOn<any>(app, 'loadAdminProfile');
@@ -144,11 +146,30 @@ describe('App', () => {
       return 0;
     });
 
+    app.adminAuthenticated.set(true);
     app.openAdminPanel();
+    await fixture.whenStable();
 
     expect(app.view()).toBe('admin');
+    expect(router.url).toBe('/panel-administrador');
     expect(app.adminSection()).toBe('predictions');
     expect(loadAnalyses).toHaveBeenCalled();
+  });
+
+  it('should redirect standard users away from /panel-administrador', async () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    const router = TestBed.inject(Router);
+    fixture.detectChanges();
+
+    app.openAdminPanel();
+    await router.navigateByUrl('/panel-administrador');
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(app.adminAuthenticated()).toBeFalse();
+    expect(app.view()).toBe('home');
+    expect(router.url).toBe('/');
   });
 
   it('should limit the analysis summary to 150 characters with an ellipsis', () => {
@@ -1029,6 +1050,8 @@ describe('App', () => {
     const router = TestBed.inject(Router);
     fixture.detectChanges();
 
+    router.initialNavigation();
+    await fixture.whenStable();
     await router.navigateByUrl('/predicciones');
     await fixture.whenStable();
     fixture.detectChanges();
@@ -1038,13 +1061,27 @@ describe('App', () => {
     expect(fixture.nativeElement.querySelector('app-standard-analysis-page')).not.toBeNull();
 
     const location = TestBed.inject(Location);
+    const backNavigation = firstValueFrom(
+      router.events.pipe(
+        filter((event): event is NavigationEnd => event instanceof NavigationEnd),
+        take(1)
+      )
+    );
     location.back();
+    await backNavigation;
     await fixture.whenStable();
     fixture.detectChanges();
     expect(router.url).toBe('/');
     expect(app.view()).toBe('home');
 
+    const forwardNavigation = firstValueFrom(
+      router.events.pipe(
+        filter((event): event is NavigationEnd => event instanceof NavigationEnd),
+        take(1)
+      )
+    );
     location.forward();
+    await forwardNavigation;
     await fixture.whenStable();
     fixture.detectChanges();
     expect(router.url).toBe('/predicciones');

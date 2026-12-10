@@ -336,13 +336,28 @@ export class App {
         this.showLogin();
       } else if (path === '/predicciones' && this.view() !== 'standard-analysis') {
         this.view.set('standard-analysis');
+      } else if (path === '/panel-administrador') {
+        if (this.adminAuthenticated()) {
+          if (this.view() !== 'admin') {
+            this.showAdminPanel();
+          }
+        } else {
+          this.showHome();
+          void this.router.navigateByUrl('/', { replaceUrl: true });
+        }
       } else if (
         path === '/' &&
-        ['registration', 'login', 'standard-analysis', 'standard-result'].includes(this.view())
+        ['registration', 'login', 'standard-analysis', 'standard-result', 'admin'].includes(this.view())
       ) {
         this.showHome();
       }
-      if (path === '/' || path === '/registro' || path === '/iniciar-sesion' || path === '/predicciones') {
+      if (
+        path === '/' ||
+        path === '/registro' ||
+        path === '/iniciar-sesion' ||
+        path === '/predicciones' ||
+        path === '/panel-administrador'
+      ) {
         this.scrollToTop();
       }
     });
@@ -384,7 +399,8 @@ export class App {
       currentPath === '/' ||
       currentPath === '/registro' ||
       currentPath === '/iniciar-sesion' ||
-      currentPath === '/predicciones'
+      currentPath === '/predicciones' ||
+      currentPath === '/panel-administrador'
     ) {
       this.scrollToTop();
     }
@@ -1016,19 +1032,27 @@ export class App {
   }
 
   openAdminPanel(): void {
-    if (this.navigationPending()) {
+    if (!this.adminAuthenticated() || this.navigationPending()) {
       return;
     }
 
     this.navigationPending.set('admin');
     window.setTimeout(() => {
       this.navigationPending.set(null);
-      this.setAdminSection('predictions');
-      this.view.set('admin');
-      this.loadUsers(0);
-      this.loadAdminProfile();
-      this.scrollToTop();
+      if (!this.adminAuthenticated()) {
+        return;
+      }
+      void this.router.navigateByUrl('/panel-administrador');
+      this.showAdminPanel();
     }, 500);
+  }
+
+  private showAdminPanel(): void {
+    this.setAdminSection('predictions');
+    this.view.set('admin');
+    this.loadUsers(0);
+    this.loadAdminProfile();
+    this.scrollToTop();
   }
 
   openPredictions(): void {
