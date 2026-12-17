@@ -16,54 +16,56 @@ import java.time.Instant;
 import java.util.UUID;
 
 @Entity
-@Table(name = "report_disclaimers")
+@Table(name = "\"TG_AVISO_REPORTE\"", schema = "\"USR_IDENTIPAT_IA\"")
 @Getter
 @Setter
 @NoArgsConstructor
-public class ReportDisclaimer {
+public class ReportDisclaimer extends com.mnk.identipatia.audit.JpaAuditFields {
     @Id
-    @Column(name = "disclaimer_id", nullable = false)
+    @Column(name = "\"UU_ID_AVISO\"", nullable = false)
     private UUID disclaimerId;
 
-    @Column(nullable = false, unique = true)
+    @Column(name = "\"NU_VERSION\"", nullable = false, unique = true)
     private Long version;
 
-    @Column(nullable = false, length = 120)
+    @Column(name = "\"VC_TITULO\"", nullable = false, length = 120)
     private String title;
 
-    @Column(nullable = false, columnDefinition = "text")
+    @Column(name = "\"CL_CONTENIDO\"", nullable = false, columnDefinition = "text")
     private String content;
 
     @JdbcTypeCode(SqlTypes.CHAR)
-    @Column(name = "content_sha256", nullable = false, length = 64, columnDefinition = "char(64)")
+    @Column(name = "\"CH_HASH_CONTENIDO\"", nullable = false, length = 64, columnDefinition = "char(64)")
     private String contentSha256;
 
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false, length = 16)
+    @Column(name = "\"VC_ESTADO\"", nullable = false, length = 16)
     private ReportDisclaimerStatus status;
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "created_source", nullable = false, length = 16)
+    @Column(name = "\"VC_ORIGEN_REGISTRO\"", nullable = false, length = 16)
     private ReportDisclaimerSource createdSource;
 
-    @Column(name = "created_by")
+    @Column(name = "\"NU_ID_USUARIO_CREADOR\"")
     private Long createdBy;
 
-    @Column(name = "created_at", nullable = false)
+    @Column(name = "\"DT_FECHA_INS\"", nullable = false, updatable = false)
     private Instant createdAt;
 
-    @Column(name = "updated_by")
+    @Column(name = "\"NU_ID_USUARIO_EDITOR\"")
     private Long updatedBy;
 
-    @Column(name = "updated_at")
+    @Column(name = "\"DT_FECHA_EDICION\"")
     private Instant updatedAt;
 
-    @Column(name = "activated_by")
+    @Column(name = "\"NU_ID_USUARIO_ACTIVADOR\"")
     private Long activatedBy;
 
-    @Column(name = "activated_at")
+    @Column(name = "\"DT_FECHA_ACTIVACION\"")
     private Instant activatedAt;
 
-    @Column(name = "retired_at")
+    @Column(name = "\"DT_FECHA_RETIRO\"")
     private Instant retiredAt;
+    @Override
+    protected void setInsertionAuditAt(java.time.Instant at) { createdAt = at; }
 }

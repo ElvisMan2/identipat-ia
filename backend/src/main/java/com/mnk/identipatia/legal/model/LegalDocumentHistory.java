@@ -13,23 +13,28 @@ import java.time.Instant;
 import java.sql.Types;
 
 @Entity
-@Table(name = "legal_document_history")
+@Table(name = "\"TH_DOCUMENTO_LEGAL\"", schema = "\"USR_IDENTIPAT_IA\"")
 @Getter
 @Setter
 @NoArgsConstructor
-public class LegalDocumentHistory {
+public class LegalDocumentHistory extends com.mnk.identipatia.audit.JpaAuditFields {
     @Id
-    @Column(name = "content_sha256", nullable = false, length = 64, columnDefinition = "char(64)")
+    @Column(name = "\"CH_HASH_CONTENIDO\"", nullable = false, length = 64, columnDefinition = "char(64)")
     @JdbcTypeCode(Types.CHAR)
     private String contentSha256;
 
-    @Column(nullable = false, length = 255)
+    @Column(name = "\"VC_TITULO\"", nullable = false, length = 255)
     private String title;
 
-    @Column(name = "content_html", nullable = false, columnDefinition = "text")
+    @Column(name = "\"CL_CONTENIDO_HTML\"", nullable = false, columnDefinition = "text")
     private String contentHtml;
 
-    @Column(name = "captured_at", nullable = false)
+    @Column(name = "\"DT_FECHA_CAPTURA\"", nullable = false)
     private Instant capturedAt;
+    @jakarta.persistence.Column(name = "\"DT_FECHA_INS\"", nullable = false, updatable = false)
+    private java.time.Instant auditInsertedAt;
+
+    @Override
+    protected void setInsertionAuditAt(java.time.Instant at) { auditInsertedAt = at; }
 }
 

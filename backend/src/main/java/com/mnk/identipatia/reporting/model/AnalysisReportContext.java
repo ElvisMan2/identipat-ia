@@ -12,21 +12,23 @@ import java.time.Instant;
 import java.util.UUID;
 
 @Entity
-@Table(name = "analysis_report_contexts")
+@Table(name = "\"TT_CONTEXTO_REPORTE\"", schema = "\"USR_IDENTIPAT_IA\"")
 @Getter
 @Setter
 @NoArgsConstructor
-public class AnalysisReportContext {
+public class AnalysisReportContext extends com.mnk.identipatia.audit.JpaAuditFields {
     @Id
-    @Column(name = "analysis_id", nullable = false)
+    @Column(name = "\"UU_ID_ANALISIS\"", nullable = false)
     private UUID analysisId;
 
-    @Column(name = "disclaimer_id", nullable = false)
+    @Column(name = "\"UU_ID_AVISO\"", nullable = false)
     private UUID disclaimerId;
 
-    @Column(name = "report_version", nullable = false, length = 64)
+    @Column(name = "\"VC_VERSION_REPORTE\"", nullable = false, length = 64)
     private String reportVersion;
 
-    @Column(name = "created_at", nullable = false)
+    @Column(name = "\"DT_FECHA_INS\"", nullable = false, updatable = false)
     private Instant createdAt;
+    @Override
+    protected void setInsertionAuditAt(java.time.Instant at) { createdAt = at; }
 }

@@ -14,32 +14,37 @@ import java.sql.Types;
 import java.util.UUID;
 
 @Entity
-@Table(name = "legal_document")
+@Table(name = "\"TG_DOCUMENTO_LEGAL\"", schema = "\"USR_IDENTIPAT_IA\"")
 @Getter
 @Setter
 @NoArgsConstructor
-public class LegalDocument {
+public class LegalDocument extends com.mnk.identipatia.audit.JpaAuditFields {
     @Id
-    @Column(name = "document_id", nullable = false)
+    @Column(name = "\"UU_ID_DOCUMENTO_LEGAL\"", nullable = false)
     private UUID documentId;
 
-    @Column(name = "singleton_key", nullable = false, insertable = false, updatable = false)
+    @Column(name = "\"NU_CLAVE_UNICA\"", nullable = false, insertable = false, updatable = false)
     private short singletonKey;
 
-    @Column(nullable = false, length = 255)
+    @Column(name = "\"VC_TITULO\"", nullable = false, length = 255)
     private String title;
 
-    @Column(name = "content_html", nullable = false, columnDefinition = "text")
+    @Column(name = "\"CL_CONTENIDO_HTML\"", nullable = false, columnDefinition = "text")
     private String contentHtml;
 
-    @Column(name = "content_sha256", nullable = false, length = 64, columnDefinition = "char(64)")
+    @Column(name = "\"CH_HASH_CONTENIDO\"", nullable = false, length = 64, columnDefinition = "char(64)")
     @JdbcTypeCode(Types.CHAR)
     private String contentSha256;
 
-    @Column(name = "updated_by")
+    @Column(name = "\"NU_ID_USUARIO_EDITOR\"")
     private Long updatedBy;
 
-    @Column(name = "updated_at", nullable = false)
+    @Column(name = "\"DT_FECHA_VIGENCIA\"", nullable = false)
     private Instant updatedAt;
+    @jakarta.persistence.Column(name = "\"DT_FECHA_INS\"", nullable = false, updatable = false)
+    private java.time.Instant auditInsertedAt;
+
+    @Override
+    protected void setInsertionAuditAt(java.time.Instant at) { auditInsertedAt = at; }
 }
 

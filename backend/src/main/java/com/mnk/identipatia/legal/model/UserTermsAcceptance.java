@@ -14,29 +14,34 @@ import java.sql.Types;
 import java.util.UUID;
 
 @Entity
-@Table(name = "user_terms_acceptances")
+@Table(name = "\"TH_ACEPTACION_TERMINOS\"", schema = "\"USR_IDENTIPAT_IA\"")
 @Getter
 @Setter
 @NoArgsConstructor
-public class UserTermsAcceptance {
+public class UserTermsAcceptance extends com.mnk.identipatia.audit.JpaAuditFields {
     @Id
-    @Column(name = "acceptance_id", nullable = false)
+    @Column(name = "\"UU_ID_ACEPTACION\"", nullable = false)
     private UUID acceptanceId;
 
-    @Column(name = "user_id", nullable = false)
+    @Column(name = "\"NU_ID_USUARIO\"", nullable = false)
     private Long userId;
 
-    @Column(name = "accepted_content_sha256", nullable = false, length = 64, columnDefinition = "char(64)")
+    @Column(name = "\"CH_HASH_CONTENIDO_ACEPTADO\"", nullable = false, length = 64, columnDefinition = "char(64)")
     @JdbcTypeCode(Types.CHAR)
     private String acceptedContentSha256;
 
-    @Column(name = "accepted_document_updated_at", nullable = false)
+    @Column(name = "\"DT_VIGENCIA_ACEPTADA\"", nullable = false)
     private Instant acceptedDocumentUpdatedAt;
 
-    @Column(name = "accepted_at", nullable = false)
+    @Column(name = "\"DT_FECHA_ACEPTACION\"", nullable = false)
     private Instant acceptedAt;
 
-    @Column(nullable = false, length = 32)
+    @Column(name = "\"VC_ORIGEN\"", nullable = false, length = 32)
     private String source;
+    @jakarta.persistence.Column(name = "\"DT_FECHA_INS\"", nullable = false, updatable = false)
+    private java.time.Instant auditInsertedAt;
+
+    @Override
+    protected void setInsertionAuditAt(java.time.Instant at) { auditInsertedAt = at; }
 }
 

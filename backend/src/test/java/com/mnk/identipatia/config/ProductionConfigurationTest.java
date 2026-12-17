@@ -18,7 +18,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ProductionConfigurationTest {
 
     @Test
-    void allProfilesUseFlywayWithoutBaselineAndHibernateValidate() throws IOException {
+    void allProfilesDisableRuntimeFlywayAndUseHibernateValidate() throws IOException {
         for (String resource : List.of(
                 "application-dev.yml",
                 "application-test.yml",
@@ -26,7 +26,7 @@ class ProductionConfigurationTest {
             String yaml = readClasspathResource(resource);
 
             assertThat(yaml)
-                    .contains("enabled: true")
+                    .contains("enabled: false")
                     .contains("baseline-on-migrate: false")
                     .contains("ddl-auto: validate")
                     .doesNotContain("ddl-auto: update");

@@ -12,16 +12,21 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 @Entity
-@Table(name = "protection_guide_version_counters")
+@Table(name = "\"TG_CONTADOR_VERSION_GUIA\"", schema = "\"USR_IDENTIPAT_IA\"")
 @Getter
 @Setter
 @NoArgsConstructor
-public class ProtectionGuideVersionCounter {
+public class ProtectionGuideVersionCounter extends com.mnk.identipatia.audit.JpaAuditFields {
     @Id
     @Enumerated(EnumType.STRING)
-    @Column(name = "protection_type", nullable = false, length = 40)
+    @Column(name = "\"VC_TIPO_PROTECCION\"", nullable = false, length = 40)
     private ProtectionType protectionType;
 
-    @Column(name = "next_version", nullable = false)
+    @Column(name = "\"NU_SIGUIENTE_VERSION\"", nullable = false)
     private Long nextVersion;
+    @jakarta.persistence.Column(name = "\"DT_FECHA_INS\"", nullable = false, updatable = false)
+    private java.time.Instant auditInsertedAt;
+
+    @Override
+    protected void setInsertionAuditAt(java.time.Instant at) { auditInsertedAt = at; }
 }

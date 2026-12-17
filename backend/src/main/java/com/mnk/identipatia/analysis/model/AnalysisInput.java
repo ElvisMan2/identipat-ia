@@ -15,28 +15,30 @@ import java.time.Instant;
 import java.util.UUID;
 
 @Entity
-@Table(name = "analysis_inputs")
+@Table(name = "\"TT_ENTRADA_ANALISIS\"", schema = "\"USR_IDENTIPAT_IA\"")
 @Getter
 @Setter
 @NoArgsConstructor
-public class AnalysisInput {
+public class AnalysisInput extends com.mnk.identipatia.audit.JpaAuditFields {
     @Id
-    @Column(name = "analysis_id", nullable = false)
+    @Column(name = "\"UU_ID_ANALISIS\"", nullable = false)
     private UUID analysisId;
 
-    @Column(name = "original_text", columnDefinition = "text")
+    @Column(name = "\"CL_TEXTO_ORIGINAL\"", columnDefinition = "text")
     private String originalText;
 
-    @Column(name = "processed_text", columnDefinition = "text")
+    @Column(name = "\"CL_TEXTO_PROCESADO\"", columnDefinition = "text")
     private String processedText;
 
     @JdbcTypeCode(SqlTypes.JSON)
-    @Column(name = "source_metadata", nullable = false, columnDefinition = "jsonb")
+    @Column(name = "\"JS_METADATA_ORIGEN\"", nullable = false, columnDefinition = "jsonb")
     private JsonNode sourceMetadata;
 
-    @Column(name = "created_at", nullable = false)
+    @Column(name = "\"DT_FECHA_INS\"", nullable = false, updatable = false)
     private Instant createdAt;
 
-    @Column(name = "processed_at")
+    @Column(name = "\"DT_FECHA_PROCESAMIENTO\"")
     private Instant processedAt;
+    @Override
+    protected void setInsertionAuditAt(java.time.Instant at) { createdAt = at; }
 }

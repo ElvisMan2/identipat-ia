@@ -14,16 +14,21 @@ spring:
     username: ${DB_USER:identipat_dev_user}
     password: ${DB_PASSWORD:dev_password_123}
   flyway:
-    enabled: true
+    enabled: false
     baseline-on-migrate: false
+    default-schema: public
+  sql:
+    init:
+      mode: never
   jpa:
     database-platform: org.hibernate.dialect.PostgreSQLDialect
     hibernate:
       ddl-auto: validate
     properties:
       hibernate:
+        physical_naming_strategy: org.hibernate.boot.model.naming.PhysicalNamingStrategyStandardImpl
         jdbc:
-          time_zone: ${APP_TIME_ZONE:America/Lima}
+          time_zone: UTC
   jackson:
     date-format: dd/MM/yyyy HH:mm:ss
     time-zone: ${APP_TIME_ZONE:America/Lima}

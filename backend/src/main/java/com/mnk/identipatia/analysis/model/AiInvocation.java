@@ -17,70 +17,73 @@ import java.time.Instant;
 import java.util.UUID;
 
 @Entity
-@Table(name = "ai_invocations")
+@Table(name = "\"TE_INVOCACION_IA\"", schema = "\"USR_IDENTIPAT_IA\"")
 @Getter
 @Setter
 @NoArgsConstructor
-public class AiInvocation {
+public class AiInvocation extends com.mnk.identipatia.audit.JpaAuditFields {
     @Id
-    @Column(name = "invocation_id", nullable = false)
+    @Column(name = "\"UU_ID_INVOCACION\"", nullable = false)
     private UUID invocationId;
-    @Column(name = "analysis_id", nullable = false)
+    @Column(name = "\"UU_ID_ANALISIS\"", nullable = false)
     private UUID analysisId;
-    @Column(name = "attempt_number", nullable = false)
+    @Column(name = "\"NU_NUMERO_INTENTO\"", nullable = false)
     private int attemptNumber;
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false, length = 20)
+    @Column(name = "\"VC_ESTADO\"", nullable = false, length = 20)
     private AiInvocationStatus status;
-    @Column(length = 64)
+    @Column(name = "\"VC_PROVEEDOR\"", length = 64)
     private String provider;
-    @Column(length = 255)
+    @Column(name = "\"VC_MODELO\"", length = 255)
     private String model;
-    @Column(name = "provider_request_id", length = 255)
+    @Column(name = "\"VC_ID_SOLICITUD_PROVEEDOR\"", length = 255)
     private String providerRequestId;
-    @Column(name = "prompt_id", nullable = false, length = 128)
+    @Column(name = "\"VC_ID_PROMPT\"", nullable = false, length = 128)
     private String promptId;
-    @Column(name = "prompt_version", nullable = false, length = 64)
+    @Column(name = "\"VC_VERSION_PROMPT\"", nullable = false, length = 64)
     private String promptVersion;
-    @Column(name = "template_hash", nullable = false, length = 64)
+    @Column(name = "\"VC_HASH_PLANTILLA\"", nullable = false, length = 64)
     private String templateHash;
-    @Column(name = "rendered_hash", nullable = false, length = 64)
+    @Column(name = "\"VC_HASH_RENDERIZADO\"", nullable = false, length = 64)
     private String renderedHash;
-    @Column(name = "rendered_prompt_snapshot", nullable = false, columnDefinition = "text")
+    @Column(name = "\"CL_PROMPT_RENDERIZADO\"", nullable = false, columnDefinition = "text")
     private String renderedPromptSnapshot;
-    @Column(name = "output_schema_id", nullable = false, length = 128)
+    @Column(name = "\"VC_ID_ESQUEMA_SALIDA\"", nullable = false, length = 128)
     private String outputSchemaId;
-    @Column(name = "output_schema_version", nullable = false, length = 64)
+    @Column(name = "\"VC_VERSION_ESQUEMA_SALIDA\"", nullable = false, length = 64)
     private String outputSchemaVersion;
     @JdbcTypeCode(SqlTypes.JSON)
-    @Column(name = "request_parameters", columnDefinition = "jsonb")
+    @Column(name = "\"JS_PARAMETROS_SOLICITUD\"", columnDefinition = "jsonb")
     private JsonNode requestParameters;
     @JdbcTypeCode(SqlTypes.JSON)
-    @Column(name = "raw_provider_response", columnDefinition = "jsonb")
+    @Column(name = "\"JS_RESPUESTA_CRUDA\"", columnDefinition = "jsonb")
     private JsonNode rawProviderResponse;
     @JdbcTypeCode(SqlTypes.JSON)
-    @Column(name = "structured_provider_response", columnDefinition = "jsonb")
+    @Column(name = "\"JS_RESPUESTA_ESTRUCTURADA\"", columnDefinition = "jsonb")
     private JsonNode structuredProviderResponse;
-    @Column(name = "input_tokens")
+    @Column(name = "\"NU_TOKENS_ENTRADA\"")
     private Long inputTokens;
-    @Column(name = "output_tokens")
+    @Column(name = "\"NU_TOKENS_SALIDA\"")
     private Long outputTokens;
-    @Column(name = "total_tokens")
+    @Column(name = "\"NU_TOKENS_TOTAL\"")
     private Long totalTokens;
     @JdbcTypeCode(SqlTypes.JSON)
-    @Column(name = "token_usage", columnDefinition = "jsonb")
+    @Column(name = "\"JS_USO_TOKENS\"", columnDefinition = "jsonb")
     private JsonNode tokenUsage;
-    @Column(name = "latency_ms")
+    @Column(name = "\"NU_LATENCIA_MS\"")
     private Long latencyMs;
-    @Column(name = "finish_reason", length = 255)
+    @Column(name = "\"VC_MOTIVO_FINALIZACION\"", length = 255)
     private String finishReason;
-    @Column(name = "error_code", length = 64)
+    @Column(name = "\"VC_CODIGO_ERROR\"", length = 64)
     private String errorCode;
-    @Column(name = "error_message", length = 512)
+    @Column(name = "\"VC_MENSAJE_ERROR\"", length = 512)
     private String errorMessage;
+    @jakarta.persistence.Column(name = "\"BL_REINTENTABLE\"")
     private Boolean retryable;
-    @Column(name = "created_at", nullable = false)
+    @Column(name = "\"DT_FECHA_INS\"", nullable = false, updatable = false)
     private Instant createdAt;
-    @Column(name = "completed_at")
+    @Column(name = "\"DT_FECHA_COMPLETADO\"")
     private Instant completedAt;
+    @Override
+    protected void setInsertionAuditAt(java.time.Instant at) { createdAt = at; }
 }

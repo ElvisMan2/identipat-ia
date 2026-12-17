@@ -17,61 +17,63 @@ import java.time.Instant;
 import java.util.UUID;
 
 @Entity
-@Table(name = "protection_guides")
+@Table(name = "\"TC_GUIA_PROTECCION\"", schema = "\"USR_IDENTIPAT_IA\"")
 @Getter
 @Setter
 @NoArgsConstructor
-public class ProtectionGuide {
+public class ProtectionGuide extends com.mnk.identipatia.audit.JpaAuditFields {
     @Id
-    @Column(name = "guide_id", nullable = false)
+    @Column(name = "\"UU_ID_GUIA\"", nullable = false)
     private UUID guideId;
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "protection_type", nullable = false, length = 40)
+    @Column(name = "\"VC_TIPO_PROTECCION\"", nullable = false, length = 40)
     private ProtectionType protectionType;
 
-    @Column(nullable = false)
+    @Column(name = "\"NU_VERSION\"", nullable = false)
     private Long version;
 
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false, length = 16)
+    @Column(name = "\"VC_ESTADO\"", nullable = false, length = 16)
     private ProtectionGuideStatus status;
 
-    @Column(name = "short_description", nullable = false, length = 240)
+    @Column(name = "\"VC_DESCRIPCION_CORTA\"", nullable = false, length = 240)
     private String shortDescription;
 
-    @Column(name = "next_steps_content_html", nullable = false, columnDefinition = "text")
+    @Column(name = "\"CL_CONTENIDO_PASOS_HTML\"", nullable = false, columnDefinition = "text")
     private String nextStepsContentHtml;
 
     @JdbcTypeCode(SqlTypes.CHAR)
-    @Column(name = "content_sha256", nullable = false, length = 64, columnDefinition = "char(64)")
+    @Column(name = "\"CH_HASH_CONTENIDO\"", nullable = false, length = 64, columnDefinition = "char(64)")
     private String contentSha256;
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "created_source", nullable = false, length = 16)
+    @Column(name = "\"VC_ORIGEN_REGISTRO\"", nullable = false, length = 16)
     private ProtectionGuideSource createdSource;
 
-    @Column(name = "created_by")
+    @Column(name = "\"NU_ID_USUARIO_CREADOR\"")
     private Long createdBy;
 
-    @Column(name = "created_at", nullable = false)
+    @Column(name = "\"DT_FECHA_INS\"", nullable = false, updatable = false)
     private Instant createdAt;
 
-    @Column(name = "updated_by")
+    @Column(name = "\"NU_ID_USUARIO_EDITOR\"")
     private Long updatedBy;
 
-    @Column(name = "updated_at")
+    @Column(name = "\"DT_FECHA_EDICION\"")
     private Instant updatedAt;
 
-    @Column(name = "activated_by")
+    @Column(name = "\"NU_ID_USUARIO_ACTIVADOR\"")
     private Long activatedBy;
 
-    @Column(name = "activated_at")
+    @Column(name = "\"DT_FECHA_ACTIVACION\"")
     private Instant activatedAt;
 
-    @Column(name = "retired_at")
+    @Column(name = "\"DT_FECHA_RETIRO\"")
     private Instant retiredAt;
 
-    @Column(name = "last_verified_at")
+    @Column(name = "\"DT_ULTIMA_VERIFICACION\"")
     private Instant lastVerifiedAt;
+    @Override
+    protected void setInsertionAuditAt(java.time.Instant at) { createdAt = at; }
 }

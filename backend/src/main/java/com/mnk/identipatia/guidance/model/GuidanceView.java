@@ -15,26 +15,31 @@ import java.time.Instant;
 import java.util.UUID;
 
 @Entity
-@Table(name = "guidance_views")
+@Table(name = "\"TE_VISUALIZACION_GUIA\"", schema = "\"USR_IDENTIPAT_IA\"")
 @Getter
 @Setter
 @NoArgsConstructor
-public class GuidanceView {
+public class GuidanceView extends com.mnk.identipatia.audit.JpaAuditFields {
     @Id
-    @Column(name = "guidance_view_id", nullable = false)
+    @Column(name = "\"UU_ID_VISUALIZACION\"", nullable = false)
     private UUID guidanceViewId;
 
-    @Column(name = "analysis_id", nullable = false)
+    @Column(name = "\"UU_ID_ANALISIS\"", nullable = false)
     private UUID analysisId;
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "protection_type", nullable = false, length = 40)
+    @Column(name = "\"VC_TIPO_PROTECCION\"", nullable = false, length = 40)
     private ProtectionType protectionType;
 
-    @Column(name = "guide_version", nullable = false)
+    @Column(name = "\"NU_VERSION_GUIA\"", nullable = false)
     private Long guideVersion;
 
-    @Column(name = "first_viewed_at", nullable = false)
+    @Column(name = "\"DT_PRIMERA_VISUALIZACION\"", nullable = false)
     private Instant firstViewedAt;
+    @jakarta.persistence.Column(name = "\"DT_FECHA_INS\"", nullable = false, updatable = false)
+    private java.time.Instant auditInsertedAt;
+
+    @Override
+    protected void setInsertionAuditAt(java.time.Instant at) { auditInsertedAt = at; }
 }
 

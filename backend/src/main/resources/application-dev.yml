@@ -8,7 +8,7 @@ spring:
     username: ${DB_USER:identipat_dev_user}
     password: ${DB_PASSWORD:dev_password_123}
   flyway:
-    enabled: true
+    enabled: false
     baseline-on-migrate: false
   jpa:
     hibernate:

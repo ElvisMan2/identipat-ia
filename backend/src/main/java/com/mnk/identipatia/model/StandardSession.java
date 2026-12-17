@@ -17,43 +17,45 @@ import java.time.Instant;
 import java.util.UUID;
 
 @Entity
-@Table(name = "standard_sessions")
+@Table(name = "\"TE_SESION_ESTANDAR\"", schema = "\"USR_IDENTIPAT_IA\"")
 @Getter
 @Setter
 @NoArgsConstructor
-public class StandardSession {
+public class StandardSession extends com.mnk.identipatia.audit.JpaAuditFields {
 
     @Id
-    @Column(name = "session_id", nullable = false)
+    @Column(name = "\"UU_ID_SESION\"", nullable = false)
     private UUID sessionId;
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "user_id", nullable = false)
+    @JoinColumn(name = "\"NU_ID_USUARIO\"", nullable = false, referencedColumnName = "\"NU_ID_USUARIO\"")
     private User user;
 
-    @Column(name = "token_hash", nullable = false, unique = true)
+    @Column(name = "\"BY_HASH_TOKEN\"", nullable = false, unique = true)
     private byte[] tokenHash;
 
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false, length = 16)
+    @Column(name = "\"VC_ESTADO\"", nullable = false, length = 16)
     private StandardSessionStatus status;
 
-    @Column(name = "created_at", nullable = false)
+    @Column(name = "\"DT_FECHA_INS\"", nullable = false, updatable = false)
     private Instant createdAt;
 
-    @Column(name = "last_activity_at", nullable = false)
+    @Column(name = "\"DT_ULTIMA_ACTIVIDAD\"", nullable = false)
     private Instant lastActivityAt;
 
-    @Column(name = "expires_at", nullable = false)
+    @Column(name = "\"DT_FECHA_EXPIRACION\"", nullable = false)
     private Instant expiresAt;
 
-    @Column(name = "absolute_expires_at", nullable = false)
+    @Column(name = "\"DT_EXPIRACION_ABSOLUTA\"", nullable = false)
     private Instant absoluteExpiresAt;
 
-    @Column(name = "closed_at")
+    @Column(name = "\"DT_FECHA_CIERRE\"")
     private Instant closedAt;
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "close_reason", length = 32)
+    @Column(name = "\"VC_MOTIVO_CIERRE\"", length = 32)
     private StandardSessionCloseReason closeReason;
+    @Override
+    protected void setInsertionAuditAt(java.time.Instant at) { createdAt = at; }
 }
