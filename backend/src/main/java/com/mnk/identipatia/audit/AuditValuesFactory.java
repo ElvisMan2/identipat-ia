@@ -1,0 +1,30 @@
+package com.mnk.identipatia.audit;
+
+import java.time.Clock;
+import java.time.ZoneOffset;
+
+public final class AuditValuesFactory {
+    private final Clock clock;
+
+    public AuditValuesFactory(Clock clock) {
+        if (clock == null || !ZoneOffset.UTC.equals(clock.getZone().normalized())) {
+            throw new AuditContextException("Audit UTC clock is required");
+        }
+        this.clock = clock;
+    }
+
+    public AuditStamp insertion(AuditContext context) {
+        return stamp(context);
+    }
+
+    public AuditStamp update(AuditContext context) {
+        return stamp(context);
+    }
+
+    private AuditStamp stamp(AuditContext context) {
+        if (context == null) {
+            throw new AuditContextException("Audit context is required");
+        }
+        return new AuditStamp(context.actor(), clock.instant(), context.host());
+    }
+}
