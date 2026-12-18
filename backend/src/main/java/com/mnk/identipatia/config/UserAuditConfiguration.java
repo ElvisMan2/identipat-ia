@@ -4,6 +4,7 @@ import com.mnk.identipatia.audit.AuditValuesFactory;
 import com.mnk.identipatia.audit.ClientIpResolver;
 import com.mnk.identipatia.audit.HttpAuditContextFactory;
 import com.mnk.identipatia.audit.JpaAuditAdapter;
+import com.mnk.identipatia.audit.JdbcAuditAdapter;
 import com.mnk.identipatia.audit.TechnicalIdentityProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -27,6 +28,11 @@ public class UserAuditConfiguration {
     @Bean
     public JpaAuditAdapter jpaAuditAdapter(Clock clock) {
         return new JpaAuditAdapter(new AuditValuesFactory(clock));
+    }
+
+    @Bean
+    public JdbcAuditAdapter jdbcAuditAdapter(Clock clock) {
+        return new JdbcAuditAdapter(new AuditValuesFactory(clock));
     }
 
     @Bean

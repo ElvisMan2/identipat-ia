@@ -20,7 +20,8 @@ class AnalysisIdempotencyServiceTest {
         var properties = new AnalysisIdempotencyProperties(
                 false, 64, Duration.ofMinutes(10), Duration.ofHours(48), Duration.ofSeconds(5),
                 "test-idempotency-hmac-secret-at-least-32-bytes");
-        var service = new AnalysisIdempotencyService(mock(JdbcTemplate.class), properties);
+        var service = new AnalysisIdempotencyService(mock(JdbcTemplate.class), properties,
+                mock(com.mnk.identipatia.audit.JdbcAuditAdapter.class));
         byte[] original = {1, 2, 3};
         String baseline = service.fingerprintImage("image/png", original, null);
         assertThat(service.fingerprintImage("image/png", original, "")).isEqualTo(baseline);
@@ -35,7 +36,8 @@ class AnalysisIdempotencyServiceTest {
         var properties = new AnalysisIdempotencyProperties(
                 true, 64, Duration.ofMinutes(10), Duration.ofHours(48), Duration.ofSeconds(5),
                 "test-idempotency-hmac-secret-at-least-32-bytes");
-        var service = new AnalysisIdempotencyService(mock(JdbcTemplate.class), properties);
+        var service = new AnalysisIdempotencyService(mock(JdbcTemplate.class), properties,
+                mock(com.mnk.identipatia.audit.JdbcAuditAdapter.class));
         User user = new User();
         user.setUserId(1L);
 

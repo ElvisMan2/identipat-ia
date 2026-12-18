@@ -34,6 +34,10 @@ import com.mnk.identipatia.analysis.repository.AnalysisRepository;
 import com.mnk.identipatia.analysis.repository.StoredAnalysisResultRepository;
 import com.mnk.identipatia.analysis.result.AnalysisResult;
 import com.mnk.identipatia.reporting.service.AnalysisReportContextService;
+import com.mnk.identipatia.audit.AuditContext;
+import com.mnk.identipatia.audit.JpaAuditAdapter;
+import com.mnk.identipatia.audit.TechnicalActor;
+import com.mnk.identipatia.audit.TechnicalIdentityProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -70,6 +74,8 @@ public class AnalysisAttemptService {
     private final ObjectMapper objectMapper;
     private final Clock clock;
     private final AnalysisReportContextService reportContextService;
+    private final JpaAuditAdapter auditAdapter;
+    private final TechnicalIdentityProvider technicalIdentity;
 
     public AnalysisAttemptService(
             AnalysisRepository analysisRepository,
@@ -83,7 +89,9 @@ public class AnalysisAttemptService {
             AnalysisProperties properties,
             ObjectMapper objectMapper,
             Clock clock,
-            AnalysisReportContextService reportContextService) {
+            AnalysisReportContextService reportContextService,
+            JpaAuditAdapter auditAdapter,
+            TechnicalIdentityProvider technicalIdentity) {
         this.analysisRepository = analysisRepository;
         this.inputRepository = inputRepository;
         this.pdfDocumentRepository = pdfDocumentRepository;
@@ -96,27 +104,31 @@ public class AnalysisAttemptService {
         this.objectMapper = objectMapper;
         this.clock = clock;
         this.reportContextService = reportContextService;
+        this.auditAdapter = auditAdapter;
+        this.technicalIdentity = technicalIdentity;
     }
 
     @Transactional
     public Optional<AttemptContext> prepare(UUID analysisId, String workerId, GenerativeAiProvider provider) {
         Instant now = clock.instant();
         Analysis analysis = requireActiveLease(analysisId, workerId, now);
+        AuditContext audit = workerAudit();
         invocationRepository.findFirstByAnalysisIdAndStatusOrderByAttemptNumberDesc(
                         analysisId, AiInvocationStatus.STARTED)
-                .ifPresent(stale -> abandon(stale, now));
+                .ifPresent(stale -> abandon(stale, now, audit));
 
         long previousAttempts = invocationRepository.countByAnalysisId(analysisId);
         if (previousAttempts >= properties.maxAttempts()) {
             failAnalysis(analysis, AnalysisFailureCode.WORKER_PROCESSING_ERROR, MAX_ATTEMPTS_MESSAGE, now);
             clearLease(analysis);
             analysis.setUpdatedAt(now);
+            auditAdapter.update(analysis, audit);
             return Optional.empty();
         }
 
         AnalysisInput input = inputRepository.findById(analysisId)
                 .orElseThrow(() -> new IllegalStateException("Analysis input is missing"));
-        PreparedInput prepared = prepareInput(analysis, input, provider, now);
+        PreparedInput prepared = prepareInput(analysis, input, provider, now, audit);
         if (prepared == null) {
             return Optional.empty();
         }
@@ -139,6 +151,7 @@ public class AnalysisAttemptService {
         invocation.setOutputSchemaVersion(output.schemaVersion());
         invocation.setRequestParameters(requestParameters(options, analysis, input, prepared.attachments()));
         invocation.setCreatedAt(now);
+        auditAdapter.insert(invocation, audit);
         invocationRepository.saveAndFlush(invocation);
 
         return Optional.of(new AttemptContext(invocation.getInvocationId(), invocation.getAttemptNumber(),
@@ -146,11 +159,12 @@ public class AnalysisAttemptService {
     }
 
     private PreparedInput prepareInput(
-            Analysis analysis, AnalysisInput input, GenerativeAiProvider provider, Instant now) {
+            Analysis analysis, AnalysisInput input, GenerativeAiProvider provider, Instant now,
+            AuditContext audit) {
         return switch (analysis.getInputType()) {
             case TEXT, AUDIO -> prepareTextInput(input);
-            case PDF -> preparePdfInput(analysis, input, provider, now);
-            case IMAGE -> prepareImageInput(analysis, input, provider, now);
+            case PDF -> preparePdfInput(analysis, input, provider, now, audit);
+            case IMAGE -> prepareImageInput(analysis, input, provider, now, audit);
         };
     }
 
@@ -163,16 +177,16 @@ public class AnalysisAttemptService {
     }
 
     private PreparedInput preparePdfInput(Analysis analysis, AnalysisInput input,
-            GenerativeAiProvider provider, Instant now) {
+            GenerativeAiProvider provider, Instant now, AuditContext audit) {
         if (!provider.supportsAttachment("application/pdf")) {
             failPreparation(analysis, AnalysisFailureCode.AI_INVALID_REQUEST,
-                    "The active provider does not support PDF attachments", now);
+                    "The active provider does not support PDF attachments", now, audit);
             return null;
         }
         AnalysisPdfDocument document = pdfDocumentRepository.findById(analysis.getAnalysisId()).orElse(null);
         if (document == null || !validPdfDocument(document, input)) {
             failPreparation(analysis, AnalysisFailureCode.PDF_DOCUMENT_UNAVAILABLE,
-                    "The durable PDF document is missing or failed its integrity check", now);
+                    "The durable PDF document is missing or failed its integrity check", now, audit);
             return null;
         }
         return new PreparedInput(
@@ -181,16 +195,16 @@ public class AnalysisAttemptService {
     }
 
     private PreparedInput prepareImageInput(Analysis analysis, AnalysisInput input,
-            GenerativeAiProvider provider, Instant now) {
+            GenerativeAiProvider provider, Instant now, AuditContext audit) {
         AnalysisImageDocument document = imageDocumentRepository.findById(analysis.getAnalysisId()).orElse(null);
         if (document == null || !validImageDocument(document, input)) {
             failPreparation(analysis, AnalysisFailureCode.IMAGE_DOCUMENT_UNAVAILABLE,
-                    "The durable image document is missing or failed its integrity check", now);
+                    "The durable image document is missing or failed its integrity check", now, audit);
             return null;
         }
         if (!provider.supportsAttachment(document.getMediaType())) {
             failPreparation(analysis, AnalysisFailureCode.AI_INVALID_REQUEST,
-                    "The active provider does not support image attachments", now);
+                    "The active provider does not support image attachments", now, audit);
             return null;
         }
         String description = input.getProcessedText();
@@ -263,10 +277,11 @@ public class AnalysisAttemptService {
     }
 
     private void failPreparation(
-            Analysis analysis, AnalysisFailureCode code, String message, Instant now) {
+            Analysis analysis, AnalysisFailureCode code, String message, Instant now, AuditContext audit) {
         failAnalysis(analysis, code, message, now);
         clearLease(analysis);
         analysis.setUpdatedAt(now);
+        auditAdapter.update(analysis, audit);
     }
 
     @Transactional
@@ -275,6 +290,7 @@ public class AnalysisAttemptService {
         Instant now = clock.instant();
         Analysis analysis = requireActiveLease(analysisId, workerId, now);
         AiInvocation invocation = requireStartedInvocation(invocationId, analysisId);
+        AuditContext audit = workerAudit();
 
         invocation.setStatus(AiInvocationStatus.SUCCEEDED);
         invocation.setProvider(response.provider().provider());
@@ -291,15 +307,17 @@ public class AnalysisAttemptService {
         invocation.setFinishReason(response.finishReason());
         invocation.setRetryable(false);
         invocation.setCompletedAt(now);
+        auditAdapter.update(invocation, audit);
 
         StoredAnalysisResult stored = new StoredAnalysisResult();
         stored.setAnalysisId(analysisId);
         stored.setSchemaVersion(result.schemaVersion());
         stored.setResultJson(objectMapper.valueToTree(result));
         stored.setCreatedAt(now);
+        auditAdapter.insert(stored, audit);
         resultRepository.save(stored);
 
-        reportContextService.bindToActiveDisclaimer(analysisId, now, result.schemaVersion());
+        reportContextService.bindToActiveDisclaimer(analysisId, now, result.schemaVersion(), audit);
 
         analysis.setStatus(AnalysisStatus.COMPLETED);
         analysis.setCompletedAt(now);
@@ -309,6 +327,7 @@ public class AnalysisAttemptService {
         analysis.setNextAttemptAt(null);
         clearLease(analysis);
         analysis.setUpdatedAt(now);
+        auditAdapter.update(analysis, audit);
     }
 
     @Transactional
@@ -326,12 +345,14 @@ public class AnalysisAttemptService {
         Instant now = clock.instant();
         Analysis analysis = requireActiveLease(analysisId, workerId, now);
         AiInvocation invocation = requireStartedInvocation(invocationId, analysisId);
+        AuditContext audit = workerAudit();
         invocation.setStatus(invocationStatus);
         invocation.setErrorCode(code.name());
         invocation.setErrorMessage(sanitizedMessage);
         invocation.setFinishReason(finishReason);
         invocation.setRetryable(retryable);
         invocation.setCompletedAt(now);
+        auditAdapter.update(invocation, audit);
 
         if (retryable && attemptNumber < properties.maxAttempts()) {
             analysis.setStatus(AnalysisStatus.ANALYZING);
@@ -343,16 +364,19 @@ public class AnalysisAttemptService {
         }
         clearLease(analysis);
         analysis.setUpdatedAt(now);
+        auditAdapter.update(analysis, audit);
     }
 
     @Transactional
     public void failClaimedWithoutInvocation(UUID analysisId, String workerId) {
         Instant now = clock.instant();
         Analysis analysis = requireActiveLease(analysisId, workerId, now);
+        AuditContext audit = workerAudit();
         failAnalysis(analysis, AnalysisFailureCode.WORKER_PROCESSING_ERROR,
                 "The analysis worker could not prepare the request", now);
         clearLease(analysis);
         analysis.setUpdatedAt(now);
+        auditAdapter.update(analysis, audit);
     }
 
     private Analysis requireActiveLease(UUID analysisId, String workerId, Instant now) {
@@ -374,12 +398,17 @@ public class AnalysisAttemptService {
         return invocation;
     }
 
-    private void abandon(AiInvocation invocation, Instant now) {
+    private void abandon(AiInvocation invocation, Instant now, AuditContext audit) {
         invocation.setStatus(AiInvocationStatus.ABANDONED);
         invocation.setCompletedAt(now);
         invocation.setErrorCode(WORKER_LEASE_LOST);
         invocation.setErrorMessage(WORKER_LEASE_LOST_MESSAGE);
         invocation.setRetryable(true);
+        auditAdapter.update(invocation, audit);
+    }
+
+    private AuditContext workerAudit() {
+        return AuditContext.process(TechnicalActor.ANALYSIS_WORKER, technicalIdentity);
     }
 
     private void failAnalysis(Analysis analysis, AnalysisFailureCode code, String message, Instant now) {

@@ -13,6 +13,7 @@ import com.mnk.identipatia.analysis.repository.AnalysisImageDocumentRepository;
 import com.mnk.identipatia.analysis.repository.AnalysisPdfDocumentRepository;
 import com.mnk.identipatia.analysis.repository.AnalysisRepository;
 import com.mnk.identipatia.legal.model.UserTermsAcceptance;
+import com.mnk.identipatia.audit.JpaAuditAdapter;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -28,18 +29,20 @@ public class AnalysisCreationPersistenceService {
     private final AnalysisPdfDocumentRepository pdfDocumentRepository;
     private final AnalysisImageDocumentRepository imageDocumentRepository;
     private final Clock clock;
+    private final JpaAuditAdapter auditAdapter;
 
     public AnalysisCreationPersistenceService(
             AnalysisRepository analysisRepository,
             AnalysisInputRepository inputRepository,
             AnalysisPdfDocumentRepository pdfDocumentRepository,
             AnalysisImageDocumentRepository imageDocumentRepository,
-            Clock clock) {
+            Clock clock, JpaAuditAdapter auditAdapter) {
         this.analysisRepository = analysisRepository;
         this.inputRepository = inputRepository;
         this.pdfDocumentRepository = pdfDocumentRepository;
         this.imageDocumentRepository = imageDocumentRepository;
         this.clock = clock;
+        this.auditAdapter = auditAdapter;
     }
 
     @Transactional
@@ -94,6 +97,7 @@ public class AnalysisCreationPersistenceService {
         analysis.setStatus(AnalysisStatus.RECEIVED);
         analysis.setCreatedAt(now);
         analysis.setUpdatedAt(now);
+        auditAdapter.insert(analysis, access.requireAuditContext());
         analysisRepository.save(analysis);
 
         AnalysisInput input = new AnalysisInput();
@@ -103,6 +107,7 @@ public class AnalysisCreationPersistenceService {
         input.setSourceMetadata(sourceMetadata);
         input.setCreatedAt(now);
         input.setProcessedAt(now);
+        auditAdapter.insert(input, access.requireAuditContext());
         inputRepository.saveAndFlush(input);
 
         if (pdfDocument != null) {
@@ -113,6 +118,7 @@ public class AnalysisCreationPersistenceService {
             document.setSizeBytes(pdfDocument.content().length);
             document.setSha256(pdfDocument.sha256());
             document.setCreatedAt(now);
+            auditAdapter.insert(document, access.requireAuditContext());
             pdfDocumentRepository.saveAndFlush(document);
         }
         if (imageDocument != null) {
@@ -128,10 +134,12 @@ public class AnalysisCreationPersistenceService {
             document.setHeight(imageDocument.height());
             document.setNormalizationVersion(imageDocument.normalizationVersion());
             document.setCreatedAt(now);
+            auditAdapter.insert(document, access.requireAuditContext());
             imageDocumentRepository.saveAndFlush(document);
         }
 
-        return new AnalysisCreatedResponse(analysisId, AnalysisStatus.RECEIVED, now);
+        return new AnalysisCreatedResponse(analysisId, AnalysisStatus.RECEIVED,
+                analysis.getCreatedAt().truncatedTo(ChronoUnit.MICROS));
     }
 
     public record PdfDocumentPayload(byte[] content, String mediaType, String sha256) {

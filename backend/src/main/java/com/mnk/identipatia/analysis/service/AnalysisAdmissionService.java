@@ -6,6 +6,10 @@ import com.mnk.identipatia.analysis.dto.AnalysisCreatedResponse;
 import com.mnk.identipatia.analysis.model.AnalysisInputType;
 import com.mnk.identipatia.exception.ApiException;
 import com.mnk.identipatia.legal.model.UserTermsAcceptance;
+import com.mnk.identipatia.audit.AuditContext;
+import com.mnk.identipatia.audit.JdbcAuditAdapter;
+import com.mnk.identipatia.audit.TechnicalActor;
+import com.mnk.identipatia.audit.TechnicalIdentityProvider;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -18,6 +22,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 @Service
@@ -30,16 +35,21 @@ public class AnalysisAdmissionService {
     private final AnalysisAdmissionProperties properties;
     private final AnalysisCreationPersistenceService creationService;
     private final AnalysisIdempotencyService idempotencyService;
+    private final JdbcAuditAdapter auditAdapter;
+    private final TechnicalIdentityProvider technicalIdentity;
 
     public AnalysisAdmissionService(
             JdbcTemplate jdbc,
             AnalysisAdmissionProperties properties,
             AnalysisCreationPersistenceService creationService,
-            AnalysisIdempotencyService idempotencyService) {
+            AnalysisIdempotencyService idempotencyService,
+            JdbcAuditAdapter auditAdapter, TechnicalIdentityProvider technicalIdentity) {
         this.jdbc = jdbc;
         this.properties = properties;
         this.creationService = creationService;
         this.idempotencyService = idempotencyService;
+        this.auditAdapter = auditAdapter;
+        this.technicalIdentity = technicalIdentity;
     }
 
     @Transactional
@@ -47,6 +57,7 @@ public class AnalysisAdmissionService {
         if (!properties.enabled()) {
             return Reservation.disabled();
         }
+        AuditContext actor = access.requireAuditContext();
         lock();
         Instant now = databaseNow();
         expire(now);
@@ -57,13 +68,13 @@ public class AnalysisAdmissionService {
             enforceQuota(userId, inputType, now);
             long active = count("""
                     SELECT COUNT(*)
-                    FROM analysis_admissions admission
-                    LEFT JOIN analyses analysis ON analysis.analysis_id = admission.analysis_id
-                    WHERE admission.user_id = ?
-                      AND admission.actor_mode = 'STANDARD_SESSION'
-                      AND ((admission.state = 'RESERVED' AND admission.expires_at > ?)
-                        OR (admission.state = 'ACCEPTED'
-                            AND analysis.status IN ('RECEIVED', 'PREPROCESSING', 'ANALYZING')))
+                    FROM "USR_IDENTIPAT_IA"."TT_ADMISION_ANALISIS" admission
+                    LEFT JOIN "USR_IDENTIPAT_IA"."TT_ANALISIS" analysis ON analysis."UU_ID_ANALISIS" = admission."UU_ID_ANALISIS"
+                    WHERE admission."NU_ID_USUARIO" = ?
+                      AND admission."VC_MODO_ACTOR" = 'STANDARD_SESSION'
+                      AND ((admission."VC_ESTADO" = 'RESERVED' AND admission."DT_FECHA_EXPIRACION" > ?)
+                        OR (admission."VC_ESTADO" = 'ACCEPTED'
+                            AND analysis."VC_ESTADO" IN ('RECEIVED', 'PREPROCESSING', 'ANALYZING')))
                     """, userId, atUtc(now));
             if (active >= properties.standardMaxActive()) {
                 reject(HttpStatus.TOO_MANY_REQUESTS, "ANALYSIS_ALREADY_ACTIVE",
@@ -73,11 +84,11 @@ public class AnalysisAdmissionService {
 
         long globalActive = count("""
                 SELECT COUNT(*)
-                FROM analysis_admissions admission
-                LEFT JOIN analyses analysis ON analysis.analysis_id = admission.analysis_id
-                WHERE (admission.state = 'RESERVED' AND admission.expires_at > ?)
-                   OR (admission.state = 'ACCEPTED'
-                       AND analysis.status IN ('RECEIVED', 'PREPROCESSING', 'ANALYZING'))
+                FROM "USR_IDENTIPAT_IA"."TT_ADMISION_ANALISIS" admission
+                LEFT JOIN "USR_IDENTIPAT_IA"."TT_ANALISIS" analysis ON analysis."UU_ID_ANALISIS" = admission."UU_ID_ANALISIS"
+                WHERE (admission."VC_ESTADO" = 'RESERVED' AND admission."DT_FECHA_EXPIRACION" > ?)
+                   OR (admission."VC_ESTADO" = 'ACCEPTED'
+                       AND analysis."VC_ESTADO" IN ('RECEIVED', 'PREPROCESSING', 'ANALYZING'))
                 """, atUtc(now));
         if (globalActive >= properties.globalMaxActive()) {
             reject(HttpStatus.SERVICE_UNAVAILABLE, "ANALYSIS_CAPACITY_EXCEEDED",
@@ -86,8 +97,8 @@ public class AnalysisAdmissionService {
 
         if (inputType == AnalysisInputType.AUDIO) {
             long audioReservations = count("""
-                    SELECT COUNT(*) FROM analysis_admissions
-                    WHERE input_type = 'AUDIO' AND state = 'RESERVED' AND expires_at > ?
+                    SELECT COUNT(*) FROM "USR_IDENTIPAT_IA"."TT_ADMISION_ANALISIS"
+                    WHERE "VC_TIPO_ENTRADA" = 'AUDIO' AND "VC_ESTADO" = 'RESERVED' AND "DT_FECHA_EXPIRACION" > ?
                     """, atUtc(now));
             if (audioReservations >= properties.audioMaxPreprocessing()) {
                 reject(HttpStatus.SERVICE_UNAVAILABLE, "AUDIO_PREPROCESSING_BUSY",
@@ -96,13 +107,17 @@ public class AnalysisAdmissionService {
         }
 
         UUID admissionId = UUID.randomUUID();
+        Map<String, Object> stamp = auditAdapter.insertion(actor);
         jdbc.update("""
-                INSERT INTO analysis_admissions
-                    (admission_id, user_id, input_type, actor_mode, state, reserved_at, expires_at)
-                VALUES (?, ?, ?, ?, 'RESERVED', ?, ?)
+                INSERT INTO "USR_IDENTIPAT_IA"."TT_ADMISION_ANALISIS"
+                    ("UU_ID_ADMISION", "NU_ID_USUARIO", "VC_TIPO_ENTRADA", "VC_MODO_ACTOR", "VC_ESTADO",
+                     "DT_FECHA_RESERVA", "DT_FECHA_EXPIRACION", "VC_USR_INS", "DT_FECHA_INS",
+                     "VC_HOST_INS", "VC_USR_UPD", "DT_FECHA_UPD", "VC_HOST_UPD")
+                VALUES (?, ?, ?, ?, 'RESERVED', ?, ?, ?, ?, ?, NULL, NULL, NULL)
                 """, admissionId, userId, inputType.name(), access.mode().name(), atUtc(now),
-                atUtc(now.plus(properties.reservationTtl())));
-        return new Reservation(admissionId, true);
+                atUtc(now.plus(properties.reservationTtl())), stamp.get("VC_USR_INS"),
+                auditAt(stamp, "DT_FECHA_INS"), stamp.get("VC_HOST_INS"));
+        return new Reservation(admissionId, true, actor);
     }
 
     @Transactional
@@ -170,8 +185,8 @@ public class AnalysisAdmissionService {
         Instant now = databaseNow();
         expire(now);
         Integer available = jdbc.queryForObject("""
-                SELECT COUNT(*) FROM analysis_admissions
-                WHERE admission_id = ? AND state = 'RESERVED' AND expires_at > ?
+                SELECT COUNT(*) FROM "USR_IDENTIPAT_IA"."TT_ADMISION_ANALISIS"
+                WHERE "UU_ID_ADMISION" = ? AND "VC_ESTADO" = 'RESERVED' AND "DT_FECHA_EXPIRACION" > ?
                 """, Integer.class, reservation.admissionId(), atUtc(now));
         if (available == null || available != 1) {
             reject(HttpStatus.SERVICE_UNAVAILABLE, "ANALYSIS_CAPACITY_EXCEEDED",
@@ -181,11 +196,15 @@ public class AnalysisAdmissionService {
         AnalysisCreatedResponse created = creationService.create(
                 access, inputType, originalText, processedText, sourceMetadata, acceptance,
                 pdfDocument, imageDocument);
+        Map<String, Object> stamp = auditAdapter.update(access.requireAuditContext());
         int changed = jdbc.update("""
-                UPDATE analysis_admissions
-                SET state = 'ACCEPTED', analysis_id = ?, accepted_at = ?
-                WHERE admission_id = ? AND state = 'RESERVED' AND expires_at > ?
-                """, created.analysisId(), atUtc(now), reservation.admissionId(), atUtc(now));
+                UPDATE "USR_IDENTIPAT_IA"."TT_ADMISION_ANALISIS"
+                SET "VC_ESTADO" = 'ACCEPTED', "UU_ID_ANALISIS" = ?, "DT_FECHA_ADMISION" = ?,
+                    "VC_USR_UPD" = ?, "DT_FECHA_UPD" = ?, "VC_HOST_UPD" = ?
+                WHERE "UU_ID_ADMISION" = ? AND "VC_ESTADO" = 'RESERVED' AND "DT_FECHA_EXPIRACION" > ?
+                """, created.analysisId(), atUtc(now), stamp.get("VC_USR_UPD"),
+                auditAt(stamp, "DT_FECHA_UPD"), stamp.get("VC_HOST_UPD"),
+                reservation.admissionId(), atUtc(now));
         if (changed != 1) {
             throw new IllegalStateException("Analysis reservation changed during confirmation");
         }
@@ -200,11 +219,14 @@ public class AnalysisAdmissionService {
         }
         lock();
         Instant now = databaseNow();
+        Map<String, Object> stamp = auditAdapter.update(reservation.requireAuditContext());
         jdbc.update("""
-                UPDATE analysis_admissions
-                SET state = 'RELEASED', released_at = ?
-                WHERE admission_id = ? AND state = 'RESERVED'
-                """, atUtc(now), reservation.admissionId());
+                UPDATE "USR_IDENTIPAT_IA"."TT_ADMISION_ANALISIS"
+                SET "VC_ESTADO" = 'RELEASED', "DT_FECHA_LIBERACION" = ?,
+                    "VC_USR_UPD" = ?, "DT_FECHA_UPD" = ?, "VC_HOST_UPD" = ?
+                WHERE "UU_ID_ADMISION" = ? AND "VC_ESTADO" = 'RESERVED'
+                """, atUtc(now), stamp.get("VC_USR_UPD"), auditAt(stamp, "DT_FECHA_UPD"),
+                stamp.get("VC_HOST_UPD"), reservation.admissionId());
     }
 
     private void enforceQuota(long userId, AnalysisInputType inputType, Instant now) {
@@ -228,16 +250,16 @@ public class AnalysisAdmissionService {
     private Duration retryAfterForWindow(
             long userId, AnalysisInputType inputType, Instant now, Duration window, int limit) {
         Instant threshold = now.minus(window);
-        String typeClause = inputType == null ? "" : " AND input_type = 'AUDIO'";
+        String typeClause = inputType == null ? "" : " AND \"VC_TIPO_ENTRADA\" = 'AUDIO'";
         String base = """
-                FROM analysis_admissions
-                WHERE user_id = ? AND actor_mode = 'STANDARD_SESSION'
-                  AND state IN ('RESERVED', 'ACCEPTED')
-                  AND reserved_at > ?
-                  AND (state <> 'RESERVED' OR expires_at > ?)
+                FROM "USR_IDENTIPAT_IA"."TT_ADMISION_ANALISIS"
+                WHERE "NU_ID_USUARIO" = ? AND "VC_MODO_ACTOR" = 'STANDARD_SESSION'
+                  AND "VC_ESTADO" IN ('RESERVED', 'ACCEPTED')
+                  AND "DT_FECHA_RESERVA" > ?
+                  AND ("VC_ESTADO" <> 'RESERVED' OR "DT_FECHA_EXPIRACION" > ?)
                 """ + typeClause;
         List<OffsetDateTime> used = jdbc.queryForList(
-                "SELECT reserved_at " + base + " ORDER BY reserved_at",
+                "SELECT \"DT_FECHA_RESERVA\" " + base + " ORDER BY \"DT_FECHA_RESERVA\"",
                 OffsetDateTime.class, userId, atUtc(threshold), atUtc(now));
         if (used.size() < limit) {
             return null;
@@ -265,11 +287,15 @@ public class AnalysisAdmissionService {
     }
 
     private void expire(Instant now) {
+        Map<String, Object> stamp = auditAdapter.update(
+                AuditContext.process(TechnicalActor.ADMISSION_MAINTENANCE, technicalIdentity));
         jdbc.update("""
-                UPDATE analysis_admissions
-                SET state = 'RELEASED', released_at = ?
-                WHERE state = 'RESERVED' AND expires_at <= ?
-                """, atUtc(now), atUtc(now));
+                UPDATE "USR_IDENTIPAT_IA"."TT_ADMISION_ANALISIS"
+                SET "VC_ESTADO" = 'RELEASED', "DT_FECHA_LIBERACION" = ?,
+                    "VC_USR_UPD" = ?, "DT_FECHA_UPD" = ?, "VC_HOST_UPD" = ?
+                WHERE "VC_ESTADO" = 'RESERVED' AND "DT_FECHA_EXPIRACION" <= ?
+                """, atUtc(now), stamp.get("VC_USR_UPD"), auditAt(stamp, "DT_FECHA_UPD"),
+                stamp.get("VC_HOST_UPD"), atUtc(now));
     }
 
     private long count(String sql, Object... arguments) {
@@ -281,14 +307,29 @@ public class AnalysisAdmissionService {
         return OffsetDateTime.ofInstant(instant, ZoneOffset.UTC);
     }
 
+    private static OffsetDateTime auditAt(Map<String, Object> stamp, String key) {
+        return atUtc((Instant) stamp.get(key));
+    }
+
     private static void reject(HttpStatus status, String code, String message, Duration retryAfter) {
         long seconds = Math.max(1, (retryAfter.toMillis() + 999) / 1000);
         throw new ApiException(status, code, message, seconds);
     }
 
-    public record Reservation(UUID admissionId, boolean enabled) {
+    public record Reservation(UUID admissionId, boolean enabled, AuditContext auditContext) {
+        public Reservation(UUID admissionId, boolean enabled) {
+            this(admissionId, enabled, null);
+        }
+
+        AuditContext requireAuditContext() {
+            if (auditContext == null) {
+                throw new com.mnk.identipatia.audit.AuditContextException("Admission audit context is required");
+            }
+            return auditContext;
+        }
+
         static Reservation disabled() {
-            return new Reservation(null, false);
+            return new Reservation(null, false, null);
         }
     }
 }

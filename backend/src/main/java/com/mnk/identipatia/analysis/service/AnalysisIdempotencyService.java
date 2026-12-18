@@ -5,6 +5,9 @@ import com.mnk.identipatia.analysis.dto.AnalysisCreatedResponse;
 import com.mnk.identipatia.analysis.model.AnalysisInputType;
 import com.mnk.identipatia.analysis.model.AnalysisStatus;
 import com.mnk.identipatia.exception.ApiException;
+import com.mnk.identipatia.audit.AuditContext;
+import com.mnk.identipatia.audit.AuditContextException;
+import com.mnk.identipatia.audit.JdbcAuditAdapter;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -23,6 +26,7 @@ import java.time.ZoneOffset;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 
 @Service
@@ -32,10 +36,13 @@ public class AnalysisIdempotencyService {
     private final JdbcTemplate jdbc;
     private final AnalysisIdempotencyProperties properties;
     private final SecretKeySpec hmacKey;
+    private final JdbcAuditAdapter auditAdapter;
 
-    public AnalysisIdempotencyService(JdbcTemplate jdbc, AnalysisIdempotencyProperties properties) {
+    public AnalysisIdempotencyService(JdbcTemplate jdbc, AnalysisIdempotencyProperties properties,
+            JdbcAuditAdapter auditAdapter) {
         this.jdbc = jdbc;
         this.properties = properties;
+        this.auditAdapter = auditAdapter;
         this.hmacKey = new SecretKeySpec(
                 properties.hmacSecret().getBytes(StandardCharsets.UTF_8), HMAC_ALGORITHM);
     }
@@ -77,6 +84,7 @@ public class AnalysisIdempotencyService {
         }
 
         UUID key = validateKey(rawKey);
+        AuditContext actor = access.requireAuditContext();
         String keyDigest = digest(key.toString().getBytes(StandardCharsets.UTF_8));
         lock();
         Instant now = databaseNow();
@@ -86,16 +94,19 @@ public class AnalysisIdempotencyService {
         if (matches.isEmpty()) {
             UUID id = UUID.randomUUID();
             UUID token = UUID.randomUUID();
+            Map<String, Object> stamp = auditAdapter.insertion(actor);
             jdbc.update("""
-                    INSERT INTO analysis_idempotency_keys
-                        (idempotency_id, user_id, actor_mode, session_id, key_digest,
-                         payload_digest, input_type, state, claim_token, created_at, updated_at,
-                         claim_expires_at, expires_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, 'IN_PROGRESS', ?, ?, ?, ?, ?)
+                    INSERT INTO "USR_IDENTIPAT_IA"."TE_IDEMPOTENCIA_ANALISIS"
+                        ("UU_ID_IDEMPOTENCIA", "NU_ID_USUARIO", "VC_MODO_ACTOR", "UU_ID_SESION", "VC_HASH_CLAVE",
+                         "VC_HASH_SOLICITUD", "VC_TIPO_ENTRADA", "VC_ESTADO", "UU_TOKEN_CLAIM", "DT_FECHA_INS", "DT_ULTIMO_CAMBIO",
+                         "DT_EXPIRACION_CLAIM", "DT_FECHA_EXPIRACION", "VC_USR_INS", "VC_HOST_INS",
+                         "VC_USR_UPD", "DT_FECHA_UPD", "VC_HOST_UPD")
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 'IN_PROGRESS', ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL)
                     """, id, access.user().getUserId(), access.mode().name(), sessionId(access),
-                    keyDigest, payloadDigest, inputType.name(), token, atUtc(now), atUtc(now),
-                    atUtc(now.plus(properties.claimTtl())), atUtc(now.plus(properties.retention())));
-            return Claim.claimed(id, token);
+                    keyDigest, payloadDigest, inputType.name(), token, auditAt(stamp, "DT_FECHA_INS"), atUtc(now),
+                    atUtc(now.plus(properties.claimTtl())), atUtc(now.plus(properties.retention())),
+                    stamp.get("VC_USR_INS"), stamp.get("VC_HOST_INS"));
+            return Claim.claimed(id, token, actor);
         }
 
         Row row = matches.getFirst();
@@ -111,17 +122,20 @@ public class AnalysisIdempotencyService {
         }
 
         UUID token = UUID.randomUUID();
+        Map<String, Object> stamp = auditAdapter.update(actor);
         int changed = jdbc.update("""
-                UPDATE analysis_idempotency_keys
-                SET state = 'IN_PROGRESS', claim_token = ?, claim_expires_at = ?,
-                    updated_at = ?, expires_at = ?
-                WHERE idempotency_id = ? AND state IN ('IN_PROGRESS', 'RELEASED')
+                UPDATE "USR_IDENTIPAT_IA"."TE_IDEMPOTENCIA_ANALISIS"
+                SET "VC_ESTADO" = 'IN_PROGRESS', "UU_TOKEN_CLAIM" = ?, "DT_EXPIRACION_CLAIM" = ?,
+                    "DT_ULTIMO_CAMBIO" = ?, "DT_FECHA_EXPIRACION" = ?,
+                    "VC_USR_UPD" = ?, "DT_FECHA_UPD" = ?, "VC_HOST_UPD" = ?
+                WHERE "UU_ID_IDEMPOTENCIA" = ? AND "VC_ESTADO" IN ('IN_PROGRESS', 'RELEASED')
                 """, token, atUtc(now.plus(properties.claimTtl())), atUtc(now),
-                atUtc(now.plus(properties.retention())), row.idempotencyId());
+                atUtc(now.plus(properties.retention())), stamp.get("VC_USR_UPD"),
+                auditAt(stamp, "DT_FECHA_UPD"), stamp.get("VC_HOST_UPD"), row.idempotencyId());
         if (changed != 1) {
             throw inProgress();
         }
-        return Claim.claimed(row.idempotencyId(), token);
+        return Claim.claimed(row.idempotencyId(), token, actor);
     }
 
     void accept(Claim claim, UUID analysisId) {
@@ -132,13 +146,16 @@ public class AnalysisIdempotencyService {
             throw new IllegalArgumentException("A replay cannot be accepted again");
         }
         Instant now = databaseNow();
+        Map<String, Object> stamp = auditAdapter.update(claim.requireAuditContext());
         int changed = jdbc.update("""
-                UPDATE analysis_idempotency_keys
-                SET state = 'ACCEPTED', claim_token = NULL, claim_expires_at = NULL,
-                    analysis_id = ?, accepted_at = ?, updated_at = ?, expires_at = ?
-                WHERE idempotency_id = ? AND state = 'IN_PROGRESS'
-                  AND claim_token = ? AND claim_expires_at > ?
+                UPDATE "USR_IDENTIPAT_IA"."TE_IDEMPOTENCIA_ANALISIS"
+                SET "VC_ESTADO" = 'ACCEPTED', "UU_TOKEN_CLAIM" = NULL, "DT_EXPIRACION_CLAIM" = NULL,
+                    "UU_ID_ANALISIS" = ?, "DT_FECHA_ADMISION" = ?, "DT_ULTIMO_CAMBIO" = ?, "DT_FECHA_EXPIRACION" = ?,
+                    "VC_USR_UPD" = ?, "DT_FECHA_UPD" = ?, "VC_HOST_UPD" = ?
+                WHERE "UU_ID_IDEMPOTENCIA" = ? AND "VC_ESTADO" = 'IN_PROGRESS'
+                  AND "UU_TOKEN_CLAIM" = ? AND "DT_EXPIRACION_CLAIM" > ?
                 """, analysisId, atUtc(now), atUtc(now), atUtc(now.plus(properties.retention())),
+                stamp.get("VC_USR_UPD"), auditAt(stamp, "DT_FECHA_UPD"), stamp.get("VC_HOST_UPD"),
                 claim.idempotencyId(), claim.claimToken(), atUtc(now));
         if (changed != 1) {
             throw inProgress();
@@ -152,12 +169,15 @@ public class AnalysisIdempotencyService {
         }
         lock();
         Instant now = databaseNow();
+        Map<String, Object> stamp = auditAdapter.update(claim.requireAuditContext());
         jdbc.update("""
-                UPDATE analysis_idempotency_keys
-                SET state = 'RELEASED', claim_token = NULL, claim_expires_at = NULL,
-                    updated_at = ?, expires_at = ?
-                WHERE idempotency_id = ? AND state = 'IN_PROGRESS' AND claim_token = ?
+                UPDATE "USR_IDENTIPAT_IA"."TE_IDEMPOTENCIA_ANALISIS"
+                SET "VC_ESTADO" = 'RELEASED', "UU_TOKEN_CLAIM" = NULL, "DT_EXPIRACION_CLAIM" = NULL,
+                    "DT_ULTIMO_CAMBIO" = ?, "DT_FECHA_EXPIRACION" = ?,
+                    "VC_USR_UPD" = ?, "DT_FECHA_UPD" = ?, "VC_HOST_UPD" = ?
+                WHERE "UU_ID_IDEMPOTENCIA" = ? AND "VC_ESTADO" = 'IN_PROGRESS' AND "UU_TOKEN_CLAIM" = ?
                 """, atUtc(now), atUtc(now.plus(properties.retention())),
+                stamp.get("VC_USR_UPD"), auditAt(stamp, "DT_FECHA_UPD"), stamp.get("VC_HOST_UPD"),
                 claim.idempotencyId(), claim.claimToken());
     }
 
@@ -166,37 +186,37 @@ public class AnalysisIdempotencyService {
         Object[] arguments;
         if (access.mode() == AnalysisAccessContext.Mode.STANDARD_SESSION) {
             sql = """
-                    SELECT idempotency_id, payload_digest, input_type, state,
-                           claim_expires_at, analysis_id
-                    FROM analysis_idempotency_keys
-                    WHERE actor_mode = 'STANDARD_SESSION' AND user_id = ?
-                      AND session_id = ? AND key_digest = ?
+                    SELECT "UU_ID_IDEMPOTENCIA", "VC_HASH_SOLICITUD", "VC_TIPO_ENTRADA", "VC_ESTADO",
+                           "DT_EXPIRACION_CLAIM", "UU_ID_ANALISIS"
+                    FROM "USR_IDENTIPAT_IA"."TE_IDEMPOTENCIA_ANALISIS"
+                    WHERE "VC_MODO_ACTOR" = 'STANDARD_SESSION' AND "NU_ID_USUARIO" = ?
+                      AND "UU_ID_SESION" = ? AND "VC_HASH_CLAVE" = ?
                     """;
             arguments = new Object[] {access.user().getUserId(), sessionId(access), keyDigest};
         } else {
             sql = """
-                    SELECT idempotency_id, payload_digest, input_type, state,
-                           claim_expires_at, analysis_id
-                    FROM analysis_idempotency_keys
-                    WHERE actor_mode = 'ADMIN_JWT' AND user_id = ? AND key_digest = ?
+                    SELECT "UU_ID_IDEMPOTENCIA", "VC_HASH_SOLICITUD", "VC_TIPO_ENTRADA", "VC_ESTADO",
+                           "DT_EXPIRACION_CLAIM", "UU_ID_ANALISIS"
+                    FROM "USR_IDENTIPAT_IA"."TE_IDEMPOTENCIA_ANALISIS"
+                    WHERE "VC_MODO_ACTOR" = 'ADMIN_JWT' AND "NU_ID_USUARIO" = ? AND "VC_HASH_CLAVE" = ?
                     """;
             arguments = new Object[] {access.user().getUserId(), keyDigest};
         }
         return jdbc.query(sql, (result, rowNumber) -> new Row(
-                result.getObject("idempotency_id", UUID.class),
-                result.getString("payload_digest"),
-                result.getString("input_type"),
-                result.getString("state"),
-                result.getObject("claim_expires_at", OffsetDateTime.class),
-                result.getObject("analysis_id", UUID.class)), arguments);
+                result.getObject("UU_ID_IDEMPOTENCIA", UUID.class),
+                result.getString("VC_HASH_SOLICITUD"),
+                result.getString("VC_TIPO_ENTRADA"),
+                result.getString("VC_ESTADO"),
+                result.getObject("DT_EXPIRACION_CLAIM", OffsetDateTime.class),
+                result.getObject("UU_ID_ANALISIS", UUID.class)), arguments);
     }
 
     private AnalysisCreatedResponse acceptedResponse(UUID analysisId) {
         return jdbc.queryForObject("""
-                SELECT created_at FROM analyses WHERE analysis_id = ?
+                SELECT "DT_FECHA_INS" FROM "USR_IDENTIPAT_IA"."TT_ANALISIS" WHERE "UU_ID_ANALISIS" = ?
                 """, (result, rowNumber) -> new AnalysisCreatedResponse(
                 analysisId, AnalysisStatus.RECEIVED,
-                result.getObject("created_at", OffsetDateTime.class).toInstant()), analysisId);
+                result.getObject("DT_FECHA_INS", OffsetDateTime.class).toInstant()), analysisId);
     }
 
     private UUID validateKey(String rawKey) {
@@ -216,9 +236,9 @@ public class AnalysisIdempotencyService {
 
     private void purgeExpired(Instant now) {
         jdbc.update("""
-                DELETE FROM analysis_idempotency_keys
-                WHERE expires_at <= ?
-                  AND (state <> 'IN_PROGRESS' OR claim_expires_at <= ?)
+                DELETE FROM "USR_IDENTIPAT_IA"."TE_IDEMPOTENCIA_ANALISIS"
+                WHERE "DT_FECHA_EXPIRACION" <= ?
+                  AND ("VC_ESTADO" <> 'IN_PROGRESS' OR "DT_EXPIRACION_CLAIM" <= ?)
                 """, atUtc(now), atUtc(now));
     }
 
@@ -279,6 +299,10 @@ public class AnalysisIdempotencyService {
         return OffsetDateTime.ofInstant(instant, ZoneOffset.UTC);
     }
 
+    private static OffsetDateTime auditAt(Map<String, Object> stamp, String key) {
+        return atUtc((Instant) stamp.get(key));
+    }
+
     private record Row(
             UUID idempotencyId,
             String payloadDigest,
@@ -293,18 +317,35 @@ public class AnalysisIdempotencyService {
             UUID claimToken,
             AnalysisCreatedResponse replay,
             boolean enabled,
-            boolean claimed) {
+            boolean claimed,
+            AuditContext auditContext) {
+
+        public Claim(UUID idempotencyId, UUID claimToken, AnalysisCreatedResponse replay,
+                boolean enabled, boolean claimed) {
+            this(idempotencyId, claimToken, replay, enabled, claimed, null);
+        }
+
+        AuditContext requireAuditContext() {
+            if (auditContext == null) {
+                throw new AuditContextException("Idempotency audit context is required");
+            }
+            return auditContext;
+        }
 
         static Claim disabled() {
-            return new Claim(null, null, null, false, false);
+            return new Claim(null, null, null, false, false, null);
         }
 
         static Claim claimed(UUID idempotencyId, UUID claimToken) {
-            return new Claim(idempotencyId, claimToken, null, true, true);
+            return new Claim(idempotencyId, claimToken, null, true, true, null);
+        }
+
+        static Claim claimed(UUID idempotencyId, UUID claimToken, AuditContext auditContext) {
+            return new Claim(idempotencyId, claimToken, null, true, true, auditContext);
         }
 
         static Claim replay(UUID idempotencyId, AnalysisCreatedResponse response) {
-            return new Claim(idempotencyId, null, response, true, false);
+            return new Claim(idempotencyId, null, response, true, false, null);
         }
 
         public boolean replayed() {

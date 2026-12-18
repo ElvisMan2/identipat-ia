@@ -818,7 +818,8 @@ class TextAnalysisIntegrationTest {
         org.mockito.Mockito.doThrow(new IllegalStateException("synthetic context failure"))
                 .when(reportContextService).bindToActiveDisclaimer(
                         org.mockito.ArgumentMatchers.eq(analysisId), any(Instant.class),
-                        org.mockito.ArgumentMatchers.eq("analysis-result/3.0"));
+                        org.mockito.ArgumentMatchers.eq("analysis-result/3.0"),
+                        org.mockito.ArgumentMatchers.any(com.mnk.identipatia.audit.AuditContext.class));
 
         assertThatThrownBy(() -> attemptService.succeed(analysisId, attempt.invocationId(),
                 "context-worker", response, canonical))

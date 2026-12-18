@@ -38,17 +38,18 @@ public class AnalysisAccessResolver {
 
     public AnalysisAccessContext resolve(HttpServletRequest request, Authentication authentication) {
         if (BearerTokenRequest.isPresent(request)) {
-            return resolveAdmin(authentication);
+            return resolveAdmin(request, authentication);
         }
 
         String clientIp = auditContexts.clientIp(request.getRemoteAddr(),
                 Collections.list(request.getHeaders("X-Forwarded-For")));
         StandardSessionContext context = sessionResolver.resolveAndRenew(cookieService.readToken(request), clientIp)
                 .orElseThrow(StandardSessionRequiredException::new);
-        return AnalysisAccessContext.standard(context.user(), context.session());
+        return AnalysisAccessContext.standard(context.user(), context.session(),
+                auditContexts.standard(context.user().getUserId(), clientIp, java.util.List.of()));
     }
 
-    private AnalysisAccessContext resolveAdmin(Authentication authentication) {
+    private AnalysisAccessContext resolveAdmin(HttpServletRequest request, Authentication authentication) {
         if (authentication == null || !authentication.isAuthenticated()
                 || authentication.getAuthorities().stream()
                         .noneMatch(authority -> "ROLE_ADMIN".equals(authority.getAuthority()))) {
@@ -60,7 +61,8 @@ public class AnalysisAccessResolver {
         if (!ADMIN.equalsIgnoreCase(user.getUserType()) || !ACTIVE.equalsIgnoreCase(user.getStatus())) {
             throw adminAuthenticationRequired();
         }
-        return AnalysisAccessContext.admin(user);
+        return AnalysisAccessContext.admin(user, auditContexts.admin(user.getUserId(),
+                request.getRemoteAddr(), Collections.list(request.getHeaders("X-Forwarded-For"))));
     }
 
     private static ApiException adminAuthenticationRequired() {

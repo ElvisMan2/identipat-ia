@@ -1,6 +1,8 @@
 package com.mnk.identipatia.reporting.service;
 
 import com.mnk.identipatia.analysis.result.AnalysisResultV1;
+import com.mnk.identipatia.audit.AuditContext;
+import com.mnk.identipatia.audit.JpaAuditAdapter;
 import com.mnk.identipatia.analysis.result.v2.AnalysisResultV2;
 import com.mnk.identipatia.analysis.result.v3.AnalysisResultV3;
 import com.mnk.identipatia.reporting.model.AnalysisReportContext;
@@ -20,15 +22,18 @@ public class AnalysisReportContextService {
 
     private final ReportDisclaimerRepository disclaimerRepository;
     private final AnalysisReportContextRepository contextRepository;
+    private final JpaAuditAdapter auditAdapter;
 
     public AnalysisReportContextService(ReportDisclaimerRepository disclaimerRepository,
-            AnalysisReportContextRepository contextRepository) {
+            AnalysisReportContextRepository contextRepository, JpaAuditAdapter auditAdapter) {
         this.disclaimerRepository = disclaimerRepository;
         this.contextRepository = contextRepository;
+        this.auditAdapter = auditAdapter;
     }
 
     /** Called inside the terminal analysis transaction. The shared row lock serializes activation and completion. */
-    public AnalysisReportContext bindToActiveDisclaimer(UUID analysisId, Instant now, String resultSchemaVersion) {
+    public AnalysisReportContext bindToActiveDisclaimer(UUID analysisId, Instant now,
+            String resultSchemaVersion, AuditContext auditContext) {
         String reportVersion = reportVersionForResult(resultSchemaVersion);
         ReportDisclaimer active = disclaimerRepository.lockAllInStableOrder().stream()
                 .filter(value -> value.getStatus() == ReportDisclaimerStatus.ACTIVE)
@@ -39,6 +44,7 @@ public class AnalysisReportContextService {
         context.setDisclaimerId(active.getDisclaimerId());
         context.setReportVersion(reportVersion);
         context.setCreatedAt(now);
+        auditAdapter.insert(context, auditContext);
         return contextRepository.save(context);
     }
 

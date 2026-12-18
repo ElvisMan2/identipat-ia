@@ -423,7 +423,10 @@ class ReportingIntegrationTest {
             var binding = pool.submit(() -> {
                 start.await();
                 return transactionTemplate.execute(status -> contextService.bindToActiveDisclaimer(
-                        analysisId, Instant.now(), "analysis-result/3.0"));
+                        analysisId, Instant.now(), "analysis-result/3.0",
+                        com.mnk.identipatia.audit.AuditContext.process(
+                                com.mnk.identipatia.audit.TechnicalActor.ANALYSIS_WORKER,
+                                new com.mnk.identipatia.audit.TechnicalIdentityProvider(() -> "integration-host"))));
             });
             start.countDown();
             activation.get();
@@ -482,7 +485,10 @@ class ReportingIntegrationTest {
         result.setCreatedAt(now);
         resultRepository.saveAndFlush(result);
         transactionTemplate.executeWithoutResult(status -> contextService.bindToActiveDisclaimer(
-                id, now, resultJson.path("schemaVersion").asText()));
+                id, now, resultJson.path("schemaVersion").asText(),
+                com.mnk.identipatia.audit.AuditContext.process(
+                        com.mnk.identipatia.audit.TechnicalActor.ANALYSIS_WORKER,
+                        new com.mnk.identipatia.audit.TechnicalIdentityProvider(() -> "integration-host"))));
         return id;
     }
 

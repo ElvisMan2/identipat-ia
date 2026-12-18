@@ -28,11 +28,11 @@ public class AnalysisPdfRetentionService {
     public int deleteExpiredTerminalDocuments() {
         Instant cutoff = clock.instant().minus(properties.pdf().retention());
         return jdbc.update("""
-                DELETE FROM analysis_pdf_documents document
-                USING analyses analysis
-                WHERE document.analysis_id = analysis.analysis_id
-                  AND analysis.status IN ('COMPLETED', 'FAILED')
-                  AND analysis.updated_at < ?
+                DELETE FROM "USR_IDENTIPAT_IA"."TT_DOCUMENTO_PDF_ANALISIS" document
+                USING "USR_IDENTIPAT_IA"."TT_ANALISIS" analysis
+                WHERE document."UU_ID_ANALISIS" = analysis."UU_ID_ANALISIS"
+                  AND analysis."VC_ESTADO" IN ('COMPLETED', 'FAILED')
+                  AND analysis."DT_ULTIMO_CAMBIO" < ?
                 """, Timestamp.from(cutoff));
     }
 }
