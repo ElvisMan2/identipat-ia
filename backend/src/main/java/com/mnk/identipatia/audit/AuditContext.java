@@ -56,6 +56,7 @@ public record AuditContext(AuditOrigin origin, String actor, String host) {
             boolean bootstrapActor = suffix.equals(TechnicalActor.MIGRATION.name())
                     || suffix.equals(TechnicalActor.REPORT_BOOTSTRAP.name())
                     || suffix.equals(TechnicalActor.GUIDE_BOOTSTRAP.name())
+                    || suffix.equals(TechnicalActor.LEGAL_BOOTSTRAP.name())
                     || suffix.equals(TechnicalActor.ADMIN_PROVISIONING.name());
             if ((origin == AuditOrigin.BOOTSTRAP) != bootstrapActor) {
                 throw new AuditContextException("Audit technical actor does not match origin");
@@ -113,11 +114,13 @@ public record AuditContext(AuditOrigin origin, String actor, String host) {
         }
         if (origin == AuditOrigin.PROCESS && (actor == TechnicalActor.MIGRATION
                 || actor == TechnicalActor.REPORT_BOOTSTRAP || actor == TechnicalActor.GUIDE_BOOTSTRAP
+                || actor == TechnicalActor.LEGAL_BOOTSTRAP
                 || actor == TechnicalActor.ADMIN_PROVISIONING)) {
             throw new AuditContextException("Audit technical actor does not match origin");
         }
         if (origin == AuditOrigin.BOOTSTRAP && actor != TechnicalActor.MIGRATION
                 && actor != TechnicalActor.REPORT_BOOTSTRAP && actor != TechnicalActor.GUIDE_BOOTSTRAP
+                && actor != TechnicalActor.LEGAL_BOOTSTRAP
                 && actor != TechnicalActor.ADMIN_PROVISIONING) {
             throw new AuditContextException("Audit technical actor does not match origin");
         }

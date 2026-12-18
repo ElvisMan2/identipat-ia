@@ -12,5 +12,6 @@ public enum TechnicalActor {
     MIGRATION,
     REPORT_BOOTSTRAP,
     GUIDE_BOOTSTRAP,
+    LEGAL_BOOTSTRAP,
     ADMIN_PROVISIONING
 }

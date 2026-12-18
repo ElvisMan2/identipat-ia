@@ -19,7 +19,8 @@ public final class AuditValuesFactory {
 
     public AuditStamp update(AuditContext context) {
         if (context != null && (context.origin() == AuditOrigin.REGISTRATION
-                || context.origin() == AuditOrigin.PREAUTHENTICATION)) {
+                || context.origin() == AuditOrigin.PREAUTHENTICATION
+                || "BST:LEGAL_BOOTSTRAP".equals(context.actor()))) {
             throw new AuditContextException("Insert-only actor cannot update audit fields");
         }
         return stamp(context);
