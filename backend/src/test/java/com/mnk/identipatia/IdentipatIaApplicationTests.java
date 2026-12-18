@@ -367,7 +367,8 @@ class IdentipatIaApplicationTests {
         request.setProfession("Prueba");
         request.setLegalAcceptance(new LegalAcceptanceRequest(TestLegalDocumentFixture.HASH, true));
 
-        userService.registerStandard(request);
+        userService.registerStandard(request,
+                com.mnk.identipatia.audit.AuditContext.registration("127.0.0.1"));
 
         User savedUser = userRepository.findByDoi(doi).orElseThrow();
         assertEquals("STANDARD", savedUser.getUserType());

@@ -1,5 +1,6 @@
 package com.mnk.identipatia.analysis.service;
 
+import com.mnk.identipatia.audit.HttpAuditContextFactory;
 import com.mnk.identipatia.config.BearerTokenRequest;
 import com.mnk.identipatia.exception.ApiException;
 import com.mnk.identipatia.exception.StandardSessionRequiredException;
@@ -13,6 +14,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
 
+import java.util.Collections;
+
 @Service
 public class AnalysisAccessResolver {
     private static final String ADMIN = "ADMIN";
@@ -21,13 +24,16 @@ public class AnalysisAccessResolver {
     private final UserRepository userRepository;
     private final StandardSessionResolver sessionResolver;
     private final StandardSessionCookieService cookieService;
+    private final HttpAuditContextFactory auditContexts;
 
     public AnalysisAccessResolver(UserRepository userRepository,
             StandardSessionResolver sessionResolver,
-            StandardSessionCookieService cookieService) {
+            StandardSessionCookieService cookieService,
+            HttpAuditContextFactory auditContexts) {
         this.userRepository = userRepository;
         this.sessionResolver = sessionResolver;
         this.cookieService = cookieService;
+        this.auditContexts = auditContexts;
     }
 
     public AnalysisAccessContext resolve(HttpServletRequest request, Authentication authentication) {
@@ -35,7 +41,9 @@ public class AnalysisAccessResolver {
             return resolveAdmin(authentication);
         }
 
-        StandardSessionContext context = sessionResolver.resolveAndRenew(cookieService.readToken(request))
+        String clientIp = auditContexts.clientIp(request.getRemoteAddr(),
+                Collections.list(request.getHeaders("X-Forwarded-For")));
+        StandardSessionContext context = sessionResolver.resolveAndRenew(cookieService.readToken(request), clientIp)
                 .orElseThrow(StandardSessionRequiredException::new);
         return AnalysisAccessContext.standard(context.user(), context.session());
     }

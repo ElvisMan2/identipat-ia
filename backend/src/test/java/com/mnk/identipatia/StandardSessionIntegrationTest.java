@@ -351,7 +351,9 @@ class StandardSessionIntegrationTest {
         User user = saveUser("STANDARD", "A");
         createSession(user, csrf(), null);
 
-        userService.delete(user.getUserId());
+        User admin = saveUser("ADMIN", "A");
+        userService.delete(user.getUserId(),
+                com.mnk.identipatia.audit.AuditContext.admin(admin.getUserId(), "127.0.0.1"));
 
         assertThat(userRepository.findById(user.getUserId())).get()
                 .extracting(User::getStatus).isEqualTo("I");

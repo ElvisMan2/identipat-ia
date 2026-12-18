@@ -5,6 +5,7 @@ import com.mnk.identipatia.guidance.model.GuidanceView;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
 import java.util.Collection;
@@ -18,13 +19,25 @@ public interface GuidanceViewRepository extends JpaRepository<GuidanceView, UUID
 
     @Modifying
     @Query(value = """
-            insert into guidance_views
-                (guidance_view_id, analysis_id, protection_type, guide_version, first_viewed_at)
-            values (:guidanceViewId, :analysisId, cast(:protectionType as varchar), :guideVersion, :firstViewedAt)
-            on conflict (analysis_id, protection_type, guide_version) do nothing
+            INSERT INTO "USR_IDENTIPAT_IA"."TE_VISUALIZACION_GUIA"
+                ("UU_ID_VISUALIZACION", "UU_ID_ANALISIS", "VC_TIPO_PROTECCION",
+                 "NU_VERSION_GUIA", "DT_PRIMERA_VISUALIZACION",
+                 "VC_USR_INS", "DT_FECHA_INS", "VC_HOST_INS",
+                 "VC_USR_UPD", "DT_FECHA_UPD", "VC_HOST_UPD")
+            VALUES (:guidanceViewId, :analysisId, cast(:protectionType as varchar),
+                    :guideVersion, :firstViewedAt,
+                    :insertionActor, :insertionAt, :insertionHost,
+                    NULL, NULL, NULL)
+            ON CONFLICT ("UU_ID_ANALISIS", "VC_TIPO_PROTECCION", "NU_VERSION_GUIA") DO NOTHING
             """, nativeQuery = true)
-    int insertIfAbsent(UUID guidanceViewId, UUID analysisId, String protectionType,
-            long guideVersion, Instant firstViewedAt);
+    int insertIfAbsent(@Param("guidanceViewId") UUID guidanceViewId,
+            @Param("analysisId") UUID analysisId,
+            @Param("protectionType") String protectionType,
+            @Param("guideVersion") long guideVersion,
+            @Param("firstViewedAt") Instant firstViewedAt,
+            @Param("insertionActor") String insertionActor,
+            @Param("insertionAt") Instant insertionAt,
+            @Param("insertionHost") String insertionHost);
 
     @Query("""
             select distinct view.analysisId

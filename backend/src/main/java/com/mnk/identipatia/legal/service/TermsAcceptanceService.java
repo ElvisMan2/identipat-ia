@@ -1,5 +1,10 @@
 package com.mnk.identipatia.legal.service;
 
+import com.mnk.identipatia.audit.AuditContext;
+import com.mnk.identipatia.audit.AuditContextException;
+import com.mnk.identipatia.audit.AuditOrigin;
+import com.mnk.identipatia.audit.AuditStamp;
+import com.mnk.identipatia.audit.AuditValuesFactory;
 import com.mnk.identipatia.exception.ApiException;
 import com.mnk.identipatia.legal.model.LegalDocument;
 import com.mnk.identipatia.legal.model.UserTermsAcceptance;
@@ -24,12 +29,14 @@ public class TermsAcceptanceService {
     private final LegalDocumentRepository documentRepository;
     private final UserTermsAcceptanceRepository acceptanceRepository;
     private final Clock clock;
+    private final AuditValuesFactory auditValues;
 
     public TermsAcceptanceService(LegalDocumentRepository documentRepository,
-            UserTermsAcceptanceRepository acceptanceRepository, Clock clock) {
+            UserTermsAcceptanceRepository acceptanceRepository, Clock clock, AuditValuesFactory auditValues) {
         this.documentRepository = documentRepository;
         this.acceptanceRepository = acceptanceRepository;
         this.clock = clock;
+        this.auditValues = auditValues;
     }
 
     @Transactional(readOnly = true)
@@ -61,11 +68,29 @@ public class TermsAcceptanceService {
     }
 
     @Transactional
-    public UserTermsAcceptance acceptCurrent(Long userId, String contentHash, String source) {
+    public UserTermsAcceptance acceptCurrent(Long userId, String contentHash, String source,
+            AuditContext auditContext) {
+        if (userId == null || userId <= 0 || auditContext == null) {
+            throw new AuditContextException("Terms acceptance audit identity is required");
+        }
+        if (STANDARD_REGISTRATION.equals(source)) {
+            if (auditContext.origin() != AuditOrigin.REGISTRATION || !"REG:TERMS".equals(auditContext.actor())) {
+                throw new AuditContextException("Registration terms actor is invalid");
+            }
+        } else if (STANDARD_WEB.equals(source)) {
+            if (auditContext.origin() != AuditOrigin.STANDARD
+                    || !auditContext.actor().equals("STD:" + userId)) {
+                throw new AuditContextException("Standard terms actor is invalid");
+            }
+        } else {
+            throw new AuditContextException("Terms acceptance source is invalid");
+        }
         LegalDocument document = requireMatchingCurrent(contentHash);
         Instant acceptedAt = clock.instant();
+        AuditStamp insertion = auditValues.insertion(auditContext);
         acceptanceRepository.insertIfAbsent(UUID.randomUUID(), userId,
-                document.getContentSha256(), document.getUpdatedAt(), acceptedAt, source);
+                document.getContentSha256(), document.getUpdatedAt(), acceptedAt, source,
+                insertion.actor(), insertion.at(), insertion.host());
         return findForCurrentEffectivePeriod(userId, document)
                 .orElseThrow(() -> new IllegalStateException("Acceptance insert did not persist"));
     }

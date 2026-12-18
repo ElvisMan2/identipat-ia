@@ -1,5 +1,9 @@
 package com.mnk.identipatia.service;
 
+import com.mnk.identipatia.audit.AuditContext;
+import com.mnk.identipatia.audit.AuditContextException;
+import com.mnk.identipatia.audit.AuditOrigin;
+import com.mnk.identipatia.audit.JpaAuditAdapter;
 import com.mnk.identipatia.config.StandardSessionProperties;
 import com.mnk.identipatia.dto.ConsentRequest;
 import com.mnk.identipatia.dto.ConsentResponse;
@@ -38,6 +42,7 @@ public class StandardSessionService {
     private final StandardSessionResolver resolver;
     private final StandardSessionProperties properties;
     private final Clock clock;
+    private final JpaAuditAdapter auditAdapter;
 
     public StandardSessionService(UserRepository userRepository,
             StandardSessionRepository sessionRepository,
@@ -45,7 +50,8 @@ public class StandardSessionService {
             StandardSessionTokenService tokenService,
             StandardSessionResolver resolver,
             StandardSessionProperties properties,
-            Clock clock) {
+            Clock clock,
+            JpaAuditAdapter auditAdapter) {
         this.userRepository = userRepository;
         this.sessionRepository = sessionRepository;
         this.termsAcceptanceService = termsAcceptanceService;
@@ -53,10 +59,12 @@ public class StandardSessionService {
         this.resolver = resolver;
         this.properties = properties;
         this.clock = clock;
+        this.auditAdapter = auditAdapter;
     }
 
     @Transactional
-    public CreatedSession create(StandardSessionCreateRequest request, String presentedToken) {
+    public CreatedSession create(StandardSessionCreateRequest request, String presentedToken,
+            AuditContext insertionContext) {
         validateDocumentType(request.getDoiType());
         User user = userRepository.findByDoi(request.getDoi())
                 .orElseThrow(() -> new ApiException(HttpStatus.CONFLICT,
@@ -70,9 +78,15 @@ public class StandardSessionService {
                 "A session is not available for this user");
         }
 
+        if (insertionContext == null || insertionContext.origin() != AuditOrigin.PREAUTHENTICATION) {
+            throw new AuditContextException("Session creation audit context is required");
+        }
+        String verifiedClientIp = insertionContext.host();
         Instant now = clock.instant();
         Optional<StandardSession> previousSession = resolver.resolveValidForRotation(presentedToken);
         previousSession.ifPresent(previous -> {
+            auditAdapter.update(previous,
+                    AuditContext.standard(previous.getUser().getUserId(), verifiedClientIp));
             previous.setStatus(StandardSessionStatus.CLOSED);
             previous.setClosedAt(now);
             previous.setCloseReason(StandardSessionCloseReason.ROTATED);
@@ -91,23 +105,23 @@ public class StandardSessionService {
         session.setUser(user);
         session.setTokenHash(tokenService.hash(rawToken));
         session.setStatus(StandardSessionStatus.ACTIVE);
-        session.setCreatedAt(now);
         session.setLastActivityAt(now);
         session.setExpiresAt(expiresAt);
         session.setAbsoluteExpiresAt(absoluteExpiresAt);
+        auditAdapter.insert(session, insertionContext);
         sessionRepository.save(session);
 
         return new CreatedSession(rawToken, sessionResponse(session), previousSession.isPresent());
     }
 
     @Transactional
-    public StandardSessionResponse get(String rawToken) {
-        return sessionResponse(requireSession(rawToken).session());
+    public StandardSessionResponse get(String rawToken, String verifiedClientIp) {
+        return sessionResponse(requireSession(rawToken, verifiedClientIp).session());
     }
 
     @Transactional
-    public ConsentResult decideConsent(String rawToken, ConsentRequest request) {
-        StandardSessionContext context = resolver.resolveForConsent(rawToken)
+    public ConsentResult decideConsent(String rawToken, ConsentRequest request, String verifiedClientIp) {
+        StandardSessionContext context = resolver.resolveForConsent(rawToken, verifiedClientIp)
                 .orElseThrow(StandardSessionRequiredException::new);
         ConsentDecision requestedDecision = parseDecision(request.getDecision());
         if (context.session().getStatus() != StandardSessionStatus.ACTIVE) {
@@ -116,7 +130,8 @@ public class StandardSessionService {
         termsAcceptanceService.requireMatchingCurrent(request.getContentHash());
         UserTermsAcceptance acceptance = requestedDecision == ConsentDecision.ACCEPTED
                 ? termsAcceptanceService.acceptCurrent(context.user().getUserId(), request.getContentHash(),
-                        TermsAcceptanceService.STANDARD_WEB)
+                        TermsAcceptanceService.STANDARD_WEB,
+                        AuditContext.standard(context.user().getUserId(), verifiedClientIp))
                 : null;
         ConsentResponse response = new ConsentResponse(request.getContentHash(), requestedDecision,
                 acceptance == null ? null : acceptance.getAcceptedAt(), context.session().getStatus(),
@@ -125,16 +140,18 @@ public class StandardSessionService {
     }
 
     @Transactional
-    public void close(String rawToken) {
-        StandardSession session = requireSession(rawToken).session();
+    public void close(String rawToken, String verifiedClientIp) {
+        StandardSession session = requireSession(rawToken, verifiedClientIp).session();
+        auditAdapter.update(session, AuditContext.standard(session.getUser().getUserId(), verifiedClientIp));
         session.setStatus(StandardSessionStatus.CLOSED);
         session.setClosedAt(clock.instant());
         session.setCloseReason(StandardSessionCloseReason.USER_REQUEST);
         sessionRepository.save(session);
     }
 
-    private StandardSessionContext requireSession(String rawToken) {
-        return resolver.resolveAndRenew(rawToken).orElseThrow(StandardSessionRequiredException::new);
+    private StandardSessionContext requireSession(String rawToken, String verifiedClientIp) {
+        return resolver.resolveAndRenew(rawToken, verifiedClientIp)
+                .orElseThrow(StandardSessionRequiredException::new);
     }
 
     private StandardSessionResponse sessionResponse(StandardSession session) {

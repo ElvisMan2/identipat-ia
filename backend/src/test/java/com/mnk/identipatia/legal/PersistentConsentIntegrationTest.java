@@ -244,7 +244,8 @@ class PersistentConsentIntegrationTest {
 
         doThrow(new DataIntegrityViolationException("forced acceptance failure"))
                 .when(acceptanceRepository).insertIfAbsent(
-                        any(), anyLong(), anyString(), any(), any(), anyString());
+                        any(), anyLong(), anyString(), any(), any(), anyString(),
+                        anyString(), any(), anyString());
         mockMvc.perform(csrfPost("/users", csrf).content(registrationBody("REG-ROLLBACK", currentHash, true)))
                 .andExpect(status().is5xxServerError());
         assertThat(userRepository.findByDoi("REG-ROLLBACK")).isEmpty();
@@ -347,7 +348,8 @@ class PersistentConsentIntegrationTest {
                     throw new IllegalStateException("Concurrent acceptance start timed out");
                 }
                 return termsAcceptanceService.acceptCurrent(
-                        standard.getUserId(), hash, TermsAcceptanceService.STANDARD_WEB);
+                        standard.getUserId(), hash, TermsAcceptanceService.STANDARD_WEB,
+                        com.mnk.identipatia.audit.AuditContext.standard(standard.getUserId(), "127.0.0.1"));
             };
             Future<UserTermsAcceptance> first = executor.submit(accept);
             Future<UserTermsAcceptance> second = executor.submit(accept);

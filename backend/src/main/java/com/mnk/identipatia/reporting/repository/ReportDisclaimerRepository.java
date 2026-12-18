@@ -24,6 +24,7 @@ public interface ReportDisclaimerRepository extends JpaRepository<ReportDisclaim
     @Query("select d from ReportDisclaimer d where d.disclaimerId = :id")
     Optional<ReportDisclaimer> findByIdForUpdate(UUID id);
 
-    @Query(value = "select nextval('report_disclaimer_version_seq')", nativeQuery = true)
+    @Query(value = "select nextval('\"USR_IDENTIPAT_IA\".\"SEQ_TG_AVISO_REP_NU_VERSION\"'::regclass)",
+            nativeQuery = true)
     long nextVersion();
 }

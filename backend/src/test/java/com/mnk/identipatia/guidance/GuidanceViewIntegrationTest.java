@@ -209,13 +209,15 @@ class GuidanceViewIntegrationTest {
         long displayedVersion = json(displayedGuidance).path("modalities").path(0).path("guideVersion").asLong();
         var draft = guideService.create(new ProtectionGuideCreateRequest(ProtectionType.UTILITY_MODEL,
                 "Protege mejoras funcionales mediante una orientación institucional controlada.",
-                "<p>Contenido institucional de la versión siguiente.</p>"), authentication(admin));
+                "<p>Contenido institucional de la versión siguiente.</p>"), authentication(admin),
+                com.mnk.identipatia.audit.AuditContext.admin(admin.getUserId(), "127.0.0.1"));
         postView(owner, displayedAnalysisId, "UTILITY_MODEL", draft.version()).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("GUIDANCE_VERSION_NOT_AVAILABLE"));
         postView(owner, displayedAnalysisId, "UTILITY_MODEL", 999).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("GUIDANCE_VERSION_NOT_AVAILABLE"));
 
-        guideService.activate(draft.guideId(), authentication(admin));
+        guideService.activate(draft.guideId(), authentication(admin),
+                com.mnk.identipatia.audit.AuditContext.admin(admin.getUserId(), "127.0.0.1"));
         assertThat(guideRepository.findByProtectionTypeAndVersion(ProtectionType.UTILITY_MODEL, 1L)
                 .orElseThrow().getStatus().name()).isEqualTo("RETIRED");
         postView(owner, displayedAnalysisId, "UTILITY_MODEL", displayedVersion).andExpect(status().isOk());

@@ -2,6 +2,7 @@ package com.mnk.identipatia.guidance.controller;
 
 import com.mnk.identipatia.analysis.result.v2.ProtectionType;
 import com.mnk.identipatia.config.OpenApiConfig;
+import com.mnk.identipatia.controller.UserAuditContextResolver;
 import com.mnk.identipatia.guidance.dto.ProtectionGuideCreateRequest;
 import com.mnk.identipatia.guidance.dto.ProtectionGuideResponse;
 import com.mnk.identipatia.guidance.dto.ProtectionGuideUpdateRequest;
@@ -20,6 +21,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import jakarta.servlet.http.HttpServletRequest;
 
 import java.net.URI;
 import java.util.List;
@@ -39,9 +41,12 @@ import java.util.UUID;
 })
 public class AdminProtectionGuideController {
     private final ProtectionGuideService service;
+    private final UserAuditContextResolver auditContexts;
 
-    public AdminProtectionGuideController(ProtectionGuideService service) {
+    public AdminProtectionGuideController(ProtectionGuideService service,
+            UserAuditContextResolver auditContexts) {
         this.service = service;
+        this.auditContexts = auditContexts;
     }
 
     @GetMapping
@@ -67,8 +72,9 @@ public class AdminProtectionGuideController {
             description = "El contenido enriquecido se sanitiza con protection-guide-html/1.0.")
     public ResponseEntity<ProtectionGuideResponse> create(
             @RequestBody(required = false) ProtectionGuideCreateRequest body,
-            Authentication authentication) {
-        ProtectionGuideResponse created = service.create(body, authentication);
+            Authentication authentication, HttpServletRequest request) {
+        ProtectionGuideResponse created = service.create(body, authentication,
+                auditContexts.admin(request, authentication));
         return created(created);
     }
 
@@ -76,21 +82,23 @@ public class AdminProtectionGuideController {
     @Operation(summary = "Editar una guía DRAFT")
     public ProtectionGuideResponse update(@PathVariable UUID guideId,
             @RequestBody(required = false) ProtectionGuideUpdateRequest body,
-            Authentication authentication) {
-        return service.update(guideId, body, authentication);
+            Authentication authentication, HttpServletRequest request) {
+        return service.update(guideId, body, authentication, auditContexts.admin(request, authentication));
     }
 
     @PostMapping("/active/{protectionType}/draft")
     @Operation(summary = "Clonar la guía ACTIVE como DRAFT")
     public ResponseEntity<ProtectionGuideResponse> cloneActive(@PathVariable ProtectionType protectionType,
-            Authentication authentication) {
-        return created(service.cloneActive(protectionType, authentication));
+            Authentication authentication, HttpServletRequest request) {
+        return created(service.cloneActive(protectionType, authentication,
+                auditContexts.admin(request, authentication)));
     }
 
     @PostMapping("/{guideId}/activate")
     @Operation(summary = "Activar una guía DRAFT y retirar la ACTIVE anterior")
-    public ProtectionGuideResponse activate(@PathVariable UUID guideId, Authentication authentication) {
-        return service.activate(guideId, authentication);
+    public ProtectionGuideResponse activate(@PathVariable UUID guideId, Authentication authentication,
+            HttpServletRequest request) {
+        return service.activate(guideId, authentication, auditContexts.admin(request, authentication));
     }
 
     private static ResponseEntity<ProtectionGuideResponse> created(ProtectionGuideResponse response) {

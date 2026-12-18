@@ -1,6 +1,9 @@
 package com.mnk.identipatia.guidance.controller;
 
 import com.mnk.identipatia.analysis.service.AnalysisAccessResolver;
+import com.mnk.identipatia.analysis.service.AnalysisAccessContext;
+import com.mnk.identipatia.audit.AuditContext;
+import com.mnk.identipatia.audit.HttpAuditContextFactory;
 import com.mnk.identipatia.config.OpenApiConfig;
 import com.mnk.identipatia.guidance.dto.GuidanceViewRequest;
 import com.mnk.identipatia.guidance.dto.GuidanceViewResponse;
@@ -23,6 +26,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.UUID;
+import java.util.Collections;
 
 @RestController
 @RequestMapping("/analyses")
@@ -30,10 +34,13 @@ import java.util.UUID;
 public class AnalysisGuidanceViewController {
     private final GuidanceViewService service;
     private final AnalysisAccessResolver accessResolver;
+    private final HttpAuditContextFactory auditContexts;
 
-    public AnalysisGuidanceViewController(GuidanceViewService service, AnalysisAccessResolver accessResolver) {
+    public AnalysisGuidanceViewController(GuidanceViewService service, AnalysisAccessResolver accessResolver,
+            HttpAuditContextFactory auditContexts) {
         this.service = service;
         this.accessResolver = accessResolver;
+        this.auditContexts = auditContexts;
     }
 
     @PostMapping(value = "/{analysisId}/guidance/{protectionType}/view",
@@ -60,8 +67,13 @@ public class AnalysisGuidanceViewController {
         if (bindingResult.hasErrors()) {
             throw GuidanceViewService.invalidRequest();
         }
-        return ResponseEntity.ok(service.record(accessResolver.resolve(request, authentication),
-                analysisId, protectionType, body.guideVersion()));
+        AnalysisAccessContext access = accessResolver.resolve(request, authentication);
+        AuditContext auditContext = access.mode() == AnalysisAccessContext.Mode.STANDARD_SESSION
+                ? auditContexts.standard(access.user().getUserId(), request.getRemoteAddr(),
+                        Collections.list(request.getHeaders("X-Forwarded-For")))
+                : null;
+        return ResponseEntity.ok(service.record(access, analysisId, protectionType,
+                body.guideVersion(), auditContext));
     }
 }
 

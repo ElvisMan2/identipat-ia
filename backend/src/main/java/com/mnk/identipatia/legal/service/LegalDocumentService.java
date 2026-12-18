@@ -1,5 +1,9 @@
 package com.mnk.identipatia.legal.service;
 
+import com.mnk.identipatia.audit.AuditContext;
+import com.mnk.identipatia.audit.AuditContextException;
+import com.mnk.identipatia.audit.AuditOrigin;
+import com.mnk.identipatia.audit.JpaAuditAdapter;
 import com.mnk.identipatia.exception.ApiException;
 import com.mnk.identipatia.legal.dto.LegalDocumentResponse;
 import com.mnk.identipatia.legal.dto.UpdateLegalDocumentRequest;
@@ -30,19 +34,22 @@ public class LegalDocumentService {
     private final LegalDocumentContentHasher hasher;
     private final UserRepository userRepository;
     private final Clock clock;
+    private final JpaAuditAdapter auditAdapter;
 
     public LegalDocumentService(LegalDocumentRepository documentRepository,
             LegalDocumentHistoryRepository historyRepository,
             LegalDocumentHtmlSanitizer sanitizer,
             LegalDocumentContentHasher hasher,
             UserRepository userRepository,
-            Clock clock) {
+            Clock clock,
+            JpaAuditAdapter auditAdapter) {
         this.documentRepository = documentRepository;
         this.historyRepository = historyRepository;
         this.sanitizer = sanitizer;
         this.hasher = hasher;
         this.userRepository = userRepository;
         this.clock = clock;
+        this.auditAdapter = auditAdapter;
     }
 
     @Transactional(readOnly = true)
@@ -56,7 +63,8 @@ public class LegalDocumentService {
     }
 
     @Transactional
-    public LegalDocumentResponse update(UpdateLegalDocumentRequest request, Authentication authentication) {
+    public LegalDocumentResponse update(UpdateLegalDocumentRequest request, Authentication authentication,
+            AuditContext auditContext) {
         if (request == null || request.title() == null || request.contentHtml() == null) {
             throw invalidDocument();
         }
@@ -73,6 +81,10 @@ public class LegalDocumentService {
         }
 
         User admin = requireAdmin(authentication);
+        if (auditContext == null || auditContext.origin() != AuditOrigin.ADMIN
+                || !auditContext.actor().equals("ADM:" + admin.getUserId())) {
+            throw new AuditContextException("Legal document audit actor is invalid");
+        }
         // PostgreSQL stores TIMESTAMPTZ with microsecond precision. Normalize before
         // returning the entity so a no-op update has the same timestamp over the wire.
         Instant now = nextEffectiveAt(existing);
@@ -82,6 +94,7 @@ public class LegalDocumentService {
             history.setTitle(title);
             history.setContentHtml(sanitizedHtml);
             history.setCapturedAt(now);
+            auditAdapter.insert(history, auditContext);
             historyRepository.save(history);
         }
 
@@ -94,6 +107,11 @@ public class LegalDocumentService {
         document.setContentSha256(contentHash);
         document.setUpdatedBy(admin.getUserId());
         document.setUpdatedAt(now);
+        if (existing == null) {
+            auditAdapter.insert(document, auditContext);
+        } else {
+            auditAdapter.update(document, auditContext);
+        }
         return toResponse(documentRepository.save(document));
     }
 

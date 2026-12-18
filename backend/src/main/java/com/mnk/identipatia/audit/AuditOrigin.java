@@ -1,5 +1,5 @@
 package com.mnk.identipatia.audit;
 
 public enum AuditOrigin {
-    ADMIN, STANDARD, PROCESS, BOOTSTRAP
+    ADMIN, STANDARD, REGISTRATION, PREAUTHENTICATION, PROCESS, BOOTSTRAP
 }

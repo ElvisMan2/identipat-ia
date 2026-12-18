@@ -1,6 +1,10 @@
 package com.mnk.identipatia.guidance.service;
 
 import com.mnk.identipatia.analysis.result.v2.ProtectionType;
+import com.mnk.identipatia.audit.AuditContext;
+import com.mnk.identipatia.audit.AuditContextException;
+import com.mnk.identipatia.audit.AuditOrigin;
+import com.mnk.identipatia.audit.JpaAuditAdapter;
 import com.mnk.identipatia.exception.ApiException;
 import com.mnk.identipatia.guidance.dto.ProtectionGuideCreateRequest;
 import com.mnk.identipatia.guidance.dto.ProtectionGuideResponse;
@@ -34,19 +38,21 @@ public class ProtectionGuideService {
     private final ProtectionGuideContentHasher hasher;
     private final UserRepository userRepository;
     private final Clock clock;
+    private final JpaAuditAdapter auditAdapter;
 
     public ProtectionGuideService(ProtectionGuideRepository repository,
             ProtectionGuideVersionService versionService,
             ProtectionGuideSanitizer sanitizer,
             ProtectionGuideContentHasher hasher,
             UserRepository userRepository,
-            Clock clock) {
+            Clock clock, JpaAuditAdapter auditAdapter) {
         this.repository = repository;
         this.versionService = versionService;
         this.sanitizer = sanitizer;
         this.hasher = hasher;
         this.userRepository = userRepository;
         this.clock = clock;
+        this.auditAdapter = auditAdapter;
     }
 
     @Transactional(readOnly = true)
@@ -67,29 +73,33 @@ public class ProtectionGuideService {
     }
 
     @Transactional
-    public ProtectionGuideResponse create(ProtectionGuideCreateRequest request, Authentication authentication) {
+    public ProtectionGuideResponse create(ProtectionGuideCreateRequest request, Authentication authentication,
+            AuditContext auditContext) {
         if (request == null || request.protectionType() == null) {
             throw invalidGuide();
         }
         Content content = validate(request.shortDescription(), request.nextStepsContentHtml());
         User actor = actor(authentication);
-        return response(createDraft(request.protectionType(), content, actor, clock.instant()));
+        requireAdminContext(actor, auditContext);
+        return response(createDraft(request.protectionType(), content, actor, auditContext));
     }
 
     @Transactional
-    public ProtectionGuideResponse cloneActive(ProtectionType protectionType, Authentication authentication) {
+    public ProtectionGuideResponse cloneActive(ProtectionType protectionType, Authentication authentication,
+            AuditContext auditContext) {
         User actor = actor(authentication);
-        long version = versionService.nextVersion(protectionType);
+        requireAdminContext(actor, auditContext);
+        long version = versionService.nextVersion(protectionType, auditContext);
         ProtectionGuide active = repository
                 .findByProtectionTypeAndStatus(protectionType, ProtectionGuideStatus.ACTIVE)
                 .orElseThrow(ProtectionGuideService::activeNotFound);
         Content content = validate(active.getShortDescription(), active.getNextStepsContentHtml());
-        return response(createDraft(protectionType, version, content, actor, clock.instant()));
+        return response(createDraft(protectionType, version, content, actor, auditContext));
     }
 
     @Transactional
     public ProtectionGuideResponse update(UUID guideId, ProtectionGuideUpdateRequest request,
-            Authentication authentication) {
+            Authentication authentication, AuditContext auditContext) {
         if (request == null) {
             throw invalidGuide();
         }
@@ -100,17 +110,24 @@ public class ProtectionGuideService {
             throw immutableGuide();
         }
         User actor = actor(authentication);
+        requireAdminContext(actor, auditContext);
+        if (guide.getShortDescription().equals(content.shortDescription())
+                && guide.getNextStepsContentHtml().equals(content.sanitizedHtml())) {
+            return response(guide);
+        }
         guide.setShortDescription(content.shortDescription());
         guide.setNextStepsContentHtml(content.sanitizedHtml());
         guide.setContentSha256(hasher.sha256(guide.getProtectionType(), content.shortDescription(),
                 content.sanitizedHtml()));
         guide.setUpdatedBy(actor.getUserId());
         guide.setUpdatedAt(clock.instant());
+        auditAdapter.update(guide, auditContext);
         return response(guide);
     }
 
     @Transactional
-    public ProtectionGuideResponse activate(UUID guideId, Authentication authentication) {
+    public ProtectionGuideResponse activate(UUID guideId, Authentication authentication,
+            AuditContext auditContext) {
         ProtectionGuide target = repository.findById(guideId).orElseThrow(ProtectionGuideService::notFound);
         versionService.lock(target.getProtectionType());
         target = repository.findByIdForUpdate(guideId).orElseThrow(ProtectionGuideService::notFound);
@@ -124,10 +141,12 @@ public class ProtectionGuideService {
 
         Content content = validate(target.getShortDescription(), target.getNextStepsContentHtml());
         User actor = actor(authentication);
+        requireAdminContext(actor, auditContext);
         Instant now = clock.instant();
         ProtectionGuide current = repository.findByProtectionTypeAndStatus(
                 target.getProtectionType(), ProtectionGuideStatus.ACTIVE).orElse(null);
         if (current != null) {
+            auditAdapter.update(current, auditContext);
             current.setStatus(ProtectionGuideStatus.RETIRED);
             current.setRetiredAt(now);
             repository.saveAndFlush(current);
@@ -141,15 +160,18 @@ public class ProtectionGuideService {
         target.setActivatedBy(actor.getUserId());
         target.setActivatedAt(now);
         target.setLastVerifiedAt(now);
+        auditAdapter.update(target, auditContext);
         return response(target);
     }
 
-    private ProtectionGuide createDraft(ProtectionType protectionType, Content content, User actor, Instant now) {
-        return createDraft(protectionType, versionService.nextVersion(protectionType), content, actor, now);
+    private ProtectionGuide createDraft(ProtectionType protectionType, Content content, User actor,
+            AuditContext auditContext) {
+        return createDraft(protectionType, versionService.nextVersion(protectionType, auditContext),
+                content, actor, auditContext);
     }
 
     private ProtectionGuide createDraft(ProtectionType protectionType, long version, Content content,
-            User actor, Instant now) {
+            User actor, AuditContext auditContext) {
         ProtectionGuide guide = new ProtectionGuide();
         guide.setGuideId(UUID.randomUUID());
         guide.setProtectionType(protectionType);
@@ -160,8 +182,16 @@ public class ProtectionGuideService {
         guide.setContentSha256(hasher.sha256(protectionType, content.shortDescription(), content.sanitizedHtml()));
         guide.setCreatedSource(ProtectionGuideSource.ADMIN);
         guide.setCreatedBy(actor.getUserId());
-        guide.setCreatedAt(now);
+        auditAdapter.insert(guide, auditContext);
         return repository.save(guide);
+    }
+
+    private static void requireAdminContext(User actor, AuditContext auditContext) {
+        if (auditContext == null || auditContext.origin() != AuditOrigin.ADMIN
+                || actor.getUserId() == null
+                || !auditContext.actor().equals("ADM:" + actor.getUserId())) {
+            throw new AuditContextException("Guide audit actor does not match the verified ADMIN");
+        }
     }
 
     private Content validate(String rawDescription, String rawHtml) {

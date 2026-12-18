@@ -218,8 +218,9 @@ class ReportingIntegrationTest {
                 .andExpect(jsonPath("$.code").value("ANALYSIS_NOT_FOUND"));
 
         UUID next = disclaimerService.create(new DisclaimerUpsertRequest("Nueva", "Versión posterior"),
-                auth(admin)).id();
-        disclaimerService.activate(next, auth(admin));
+                auth(admin), com.mnk.identipatia.audit.AuditContext.admin(admin.getUserId(), "127.0.0.1")).id();
+        disclaimerService.activate(next, auth(admin),
+                com.mnk.identipatia.audit.AuditContext.admin(admin.getUserId(), "127.0.0.1"));
         mockMvc.perform(get("/analyses/{id}/report", analysisId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isOk())
@@ -391,13 +392,15 @@ class ReportingIntegrationTest {
         User admin = admin();
         var authentication = auth(admin);
         UUID first = disclaimerService.create(new DisclaimerUpsertRequest("Primero", "Contenido primero"),
-                authentication).id();
+                authentication, com.mnk.identipatia.audit.AuditContext.admin(admin.getUserId(), "127.0.0.1")).id();
         UUID second = disclaimerService.create(new DisclaimerUpsertRequest("Segundo", "Contenido segundo"),
-                authentication).id();
+                authentication, com.mnk.identipatia.audit.AuditContext.admin(admin.getUserId(), "127.0.0.1")).id();
         CountDownLatch start = new CountDownLatch(1);
         try (var pool = Executors.newFixedThreadPool(2)) {
-            var a = pool.submit(() -> { start.await(); return disclaimerService.activate(first, authentication); });
-            var b = pool.submit(() -> { start.await(); return disclaimerService.activate(second, authentication); });
+            var a = pool.submit(() -> { start.await(); return disclaimerService.activate(first, authentication,
+                    com.mnk.identipatia.audit.AuditContext.admin(admin.getUserId(), "127.0.0.1")); });
+            var b = pool.submit(() -> { start.await(); return disclaimerService.activate(second, authentication,
+                    com.mnk.identipatia.audit.AuditContext.admin(admin.getUserId(), "127.0.0.1")); });
             start.countDown();
             a.get();
             b.get();
@@ -412,10 +415,11 @@ class ReportingIntegrationTest {
         UUID analysisId = analysis(admin, AnalysisStatus.ANALYZING);
         var authentication = auth(admin);
         UUID draft = disclaimerService.create(new DisclaimerUpsertRequest("Nueva", "Nueva versión"),
-                authentication).id();
+                authentication, com.mnk.identipatia.audit.AuditContext.admin(admin.getUserId(), "127.0.0.1")).id();
         CountDownLatch start = new CountDownLatch(1);
         try (var pool = Executors.newFixedThreadPool(2)) {
-            var activation = pool.submit(() -> { start.await(); return disclaimerService.activate(draft, authentication); });
+            var activation = pool.submit(() -> { start.await(); return disclaimerService.activate(draft, authentication,
+                    com.mnk.identipatia.audit.AuditContext.admin(admin.getUserId(), "127.0.0.1")); });
             var binding = pool.submit(() -> {
                 start.await();
                 return transactionTemplate.execute(status -> contextService.bindToActiveDisclaimer(

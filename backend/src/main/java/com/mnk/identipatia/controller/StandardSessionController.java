@@ -1,5 +1,6 @@
 package com.mnk.identipatia.controller;
 
+import com.mnk.identipatia.audit.HttpAuditContextFactory;
 import com.mnk.identipatia.dto.ConsentRequest;
 import com.mnk.identipatia.dto.ConsentResponse;
 import com.mnk.identipatia.dto.CsrfTokenResponse;
@@ -24,6 +25,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.Clock;
+import java.util.Collections;
 
 @RestController
 @Tag(name = "STANDARD session", description = "Capacidad temporal server-side; no es login, JWT ni verificación de identidad.")
@@ -31,12 +33,15 @@ public class StandardSessionController {
     private final StandardSessionService sessionService;
     private final StandardSessionCookieService cookieService;
     private final Clock clock;
+    private final HttpAuditContextFactory auditContexts;
 
     public StandardSessionController(StandardSessionService sessionService,
-            StandardSessionCookieService cookieService, Clock clock) {
+            StandardSessionCookieService cookieService, Clock clock,
+            HttpAuditContextFactory auditContexts) {
         this.sessionService = sessionService;
         this.cookieService = cookieService;
         this.clock = clock;
+        this.auditContexts = auditContexts;
     }
 
     @GetMapping("/standard-session/csrf")
@@ -55,7 +60,9 @@ public class StandardSessionController {
     })
     public ResponseEntity<StandardSessionResponse> create(@Valid @RequestBody StandardSessionCreateRequest body,
             HttpServletRequest request, HttpServletResponse response) {
-        StandardSessionService.CreatedSession created = sessionService.create(body, cookieService.readToken(request));
+        StandardSessionService.CreatedSession created = sessionService.create(body, cookieService.readToken(request),
+                auditContexts.sessionCreation(request.getRemoteAddr(),
+                        Collections.list(request.getHeaders("X-Forwarded-For"))));
         if (created.rotated()) {
             cookieService.clear(response);
         }
@@ -70,7 +77,7 @@ public class StandardSessionController {
             @ApiResponse(responseCode = "401", description = "STANDARD_SESSION_REQUIRED")
     })
     public StandardSessionResponse get(HttpServletRequest request) {
-        return sessionService.get(cookieService.readToken(request));
+        return sessionService.get(cookieService.readToken(request), clientIp(request));
     }
 
     @PostMapping("/standard-session/consent")
@@ -85,7 +92,7 @@ public class StandardSessionController {
     public ConsentResponse consent(@Valid @RequestBody ConsentRequest body,
             HttpServletRequest request, HttpServletResponse response) {
         StandardSessionService.ConsentResult result = sessionService.decideConsent(
-                cookieService.readToken(request), body);
+                cookieService.readToken(request), body, clientIp(request));
         if (result.clearCookie()) {
             cookieService.clear(response);
         }
@@ -100,8 +107,13 @@ public class StandardSessionController {
             @ApiResponse(responseCode = "403", description = "CSRF ausente o inválido")
     })
     public ResponseEntity<Void> close(HttpServletRequest request, HttpServletResponse response) {
-        sessionService.close(cookieService.readToken(request));
+        sessionService.close(cookieService.readToken(request), clientIp(request));
         cookieService.clear(response);
         return ResponseEntity.noContent().build();
+    }
+
+    private String clientIp(HttpServletRequest request) {
+        return auditContexts.clientIp(request.getRemoteAddr(),
+                Collections.list(request.getHeaders("X-Forwarded-For")));
     }
 }

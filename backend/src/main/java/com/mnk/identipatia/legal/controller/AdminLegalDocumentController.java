@@ -1,5 +1,6 @@
 package com.mnk.identipatia.legal.controller;
 
+import com.mnk.identipatia.controller.UserAuditContextResolver;
 import com.mnk.identipatia.config.OpenApiConfig;
 import com.mnk.identipatia.legal.dto.LegalDocumentResponse;
 import com.mnk.identipatia.legal.dto.UpdateLegalDocumentRequest;
@@ -15,6 +16,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import jakarta.servlet.http.HttpServletRequest;
 
 @RestController
 @RequestMapping("/admin/legal-document")
@@ -23,9 +25,12 @@ import org.springframework.web.bind.annotation.RestController;
 @SecurityRequirement(name = OpenApiConfig.BEARER_AUTH)
 public class AdminLegalDocumentController {
     private final LegalDocumentService service;
+    private final UserAuditContextResolver auditContexts;
 
-    public AdminLegalDocumentController(LegalDocumentService service) {
+    public AdminLegalDocumentController(LegalDocumentService service,
+            UserAuditContextResolver auditContexts) {
         this.service = service;
+        this.auditContexts = auditContexts;
     }
 
     @GetMapping
@@ -50,8 +55,8 @@ public class AdminLegalDocumentController {
             @ApiResponse(responseCode = "403", description = "El actor no es ADMIN")
     })
     public LegalDocumentResponse update(@RequestBody(required = false) UpdateLegalDocumentRequest body,
-            Authentication authentication) {
-        return service.update(body, authentication);
+            Authentication authentication, HttpServletRequest request) {
+        return service.update(body, authentication, auditContexts.admin(request, authentication));
     }
 }
 

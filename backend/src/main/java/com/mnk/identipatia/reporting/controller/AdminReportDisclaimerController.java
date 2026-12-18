@@ -1,6 +1,7 @@
 package com.mnk.identipatia.reporting.controller;
 
 import com.mnk.identipatia.config.OpenApiConfig;
+import com.mnk.identipatia.controller.UserAuditContextResolver;
 import com.mnk.identipatia.reporting.dto.DisclaimerUpsertRequest;
 import com.mnk.identipatia.reporting.dto.ReportDisclaimerResponse;
 import com.mnk.identipatia.reporting.service.ReportDisclaimerService;
@@ -18,6 +19,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import jakarta.servlet.http.HttpServletRequest;
 
 import java.net.URI;
 import java.util.List;
@@ -38,9 +40,12 @@ import java.util.UUID;
 })
 public class AdminReportDisclaimerController {
     private final ReportDisclaimerService service;
+    private final UserAuditContextResolver auditContexts;
 
-    public AdminReportDisclaimerController(ReportDisclaimerService service) {
+    public AdminReportDisclaimerController(ReportDisclaimerService service,
+            UserAuditContextResolver auditContexts) {
         this.service = service;
+        this.auditContexts = auditContexts;
     }
 
     @GetMapping
@@ -64,16 +69,19 @@ public class AdminReportDisclaimerController {
     @PostMapping
     @Operation(summary = "Crear un disclaimer DRAFT")
     public ResponseEntity<ReportDisclaimerResponse> create(@RequestBody(required = false) DisclaimerUpsertRequest body,
-            Authentication authentication) {
-        ReportDisclaimerResponse created = service.create(body, authentication);
+            Authentication authentication, HttpServletRequest request) {
+        ReportDisclaimerResponse created = service.create(body, authentication,
+                auditContexts.admin(request, authentication));
         return ResponseEntity.created(URI.create("/admin/report-disclaimers/" + created.id()))
                 .body(created);
     }
 
     @PostMapping("/active/draft")
     @Operation(summary = "Clonar el disclaimer activo como DRAFT")
-    public ResponseEntity<ReportDisclaimerResponse> cloneActive(Authentication authentication) {
-        ReportDisclaimerResponse created = service.cloneActive(authentication);
+    public ResponseEntity<ReportDisclaimerResponse> cloneActive(Authentication authentication,
+            HttpServletRequest request) {
+        ReportDisclaimerResponse created = service.cloneActive(authentication,
+                auditContexts.admin(request, authentication));
         return ResponseEntity.created(URI.create("/admin/report-disclaimers/" + created.id()))
                 .body(created);
     }
@@ -81,13 +89,17 @@ public class AdminReportDisclaimerController {
     @PutMapping("/{disclaimerId}")
     @Operation(summary = "Editar un disclaimer DRAFT")
     public ReportDisclaimerResponse update(@PathVariable UUID disclaimerId,
-            @RequestBody(required = false) DisclaimerUpsertRequest body, Authentication authentication) {
-        return service.update(disclaimerId, body, authentication);
+            @RequestBody(required = false) DisclaimerUpsertRequest body, Authentication authentication,
+            HttpServletRequest request) {
+        return service.update(disclaimerId, body, authentication,
+                auditContexts.admin(request, authentication));
     }
 
     @PostMapping("/{disclaimerId}/activate")
     @Operation(summary = "Activar un disclaimer DRAFT y retirar el activo anterior")
-    public ReportDisclaimerResponse activate(@PathVariable UUID disclaimerId, Authentication authentication) {
-        return service.activate(disclaimerId, authentication);
+    public ReportDisclaimerResponse activate(@PathVariable UUID disclaimerId, Authentication authentication,
+            HttpServletRequest request) {
+        return service.activate(disclaimerId, authentication,
+                auditContexts.admin(request, authentication));
     }
 }

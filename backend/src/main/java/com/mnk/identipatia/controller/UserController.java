@@ -11,6 +11,7 @@ import com.mnk.identipatia.dto.StandardUserRegistrationResponse;
 import com.mnk.identipatia.service.JwtService;
 import com.mnk.identipatia.service.UserService;
 import com.mnk.identipatia.service.UserSearchCriteria;
+import jakarta.servlet.http.HttpServletRequest;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -28,6 +29,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -51,16 +53,19 @@ public class UserController {
     private final AuthenticationManager authenticationManager;
     private final JwtService jwtService;
     private final Clock clock;
+    private final UserAuditContextResolver auditContexts;
 
     public UserController(
             UserService userService,
             AuthenticationManager authenticationManager,
             JwtService jwtService,
-            Clock clock) {
+            Clock clock,
+            UserAuditContextResolver auditContexts) {
         this.userService = userService;
         this.authenticationManager = authenticationManager;
         this.jwtService = jwtService;
         this.clock = clock;
+        this.auditContexts = auditContexts;
     }
 
     @PostMapping("/login")
@@ -102,8 +107,10 @@ public class UserController {
             @ApiResponse(responseCode = "409", description = "LEGAL_DOCUMENT_CHANGED")
     })
     public ResponseEntity<StandardUserRegistrationResponse> registerStandard(
-            @Valid @RequestBody StandardUserRegistrationRequest request) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(userService.registerStandard(request));
+            @Valid @RequestBody StandardUserRegistrationRequest request,
+            HttpServletRequest httpRequest) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(
+                userService.registerStandard(request, auditContexts.registration(httpRequest)));
     }
 
     @GetMapping(produces = MediaType.APPLICATION_JSON_VALUE)
@@ -211,8 +218,10 @@ public class UserController {
     })
     public ResponseEntity<UserDTO> update(
             @Parameter(description = "ID interno del usuario") @PathVariable Long userId,
-            @Valid @RequestBody UserDTO userDTO) {
-        return ResponseEntity.ok(userService.update(userId, userDTO));
+            @Valid @RequestBody UserDTO userDTO,
+            HttpServletRequest request, Authentication authentication) {
+        return ResponseEntity.ok(userService.update(userId, userDTO,
+                auditContexts.admin(request, authentication)));
     }
 
     @PutMapping("/admin/{userId}")
@@ -227,8 +236,10 @@ public class UserController {
     })
     public ResponseEntity<UserDTO> updateAll(
             @Parameter(description = "ID interno del usuario") @PathVariable Long userId,
-            @Valid @RequestBody UserDTO userDTO) {
-        return ResponseEntity.ok(userService.updateAll(userId, userDTO));
+            @Valid @RequestBody UserDTO userDTO,
+            HttpServletRequest request, Authentication authentication) {
+        return ResponseEntity.ok(userService.updateAll(userId, userDTO,
+                auditContexts.admin(request, authentication)));
     }
 
     @DeleteMapping("/{userId}")
@@ -240,8 +251,9 @@ public class UserController {
             @ApiResponse(responseCode = "403", description = "El usuario autenticado no es ADMIN"),
             @ApiResponse(responseCode = "404", description = "Usuario no encontrado", content = @Content(mediaType = "application/json", schema = @Schema(implementation = Map.class)))
     })
-    public ResponseEntity<Void> delete(@Parameter(description = "ID interno del usuario") @PathVariable Long userId) {
-        userService.delete(userId);
+    public ResponseEntity<Void> delete(@Parameter(description = "ID interno del usuario") @PathVariable Long userId,
+            HttpServletRequest request, Authentication authentication) {
+        userService.delete(userId, auditContexts.admin(request, authentication));
         return ResponseEntity.noContent().build();
     }
 }

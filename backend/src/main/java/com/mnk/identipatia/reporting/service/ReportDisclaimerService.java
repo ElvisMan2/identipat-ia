@@ -1,5 +1,9 @@
 package com.mnk.identipatia.reporting.service;
 
+import com.mnk.identipatia.audit.AuditContext;
+import com.mnk.identipatia.audit.AuditContextException;
+import com.mnk.identipatia.audit.AuditOrigin;
+import com.mnk.identipatia.audit.JpaAuditAdapter;
 import com.mnk.identipatia.exception.ApiException;
 import com.mnk.identipatia.model.User;
 import com.mnk.identipatia.repository.UserRepository;
@@ -31,11 +35,14 @@ public class ReportDisclaimerService {
     private final ReportDisclaimerRepository repository;
     private final UserRepository userRepository;
     private final Clock clock;
+    private final JpaAuditAdapter auditAdapter;
 
-    public ReportDisclaimerService(ReportDisclaimerRepository repository, UserRepository userRepository, Clock clock) {
+    public ReportDisclaimerService(ReportDisclaimerRepository repository, UserRepository userRepository,
+            Clock clock, JpaAuditAdapter auditAdapter) {
         this.repository = repository;
         this.userRepository = userRepository;
         this.clock = clock;
+        this.auditAdapter = auditAdapter;
     }
 
     @Transactional(readOnly = true)
@@ -55,10 +62,11 @@ public class ReportDisclaimerService {
     }
 
     @Transactional
-    public ReportDisclaimerResponse create(DisclaimerUpsertRequest request, Authentication authentication) {
+    public ReportDisclaimerResponse create(DisclaimerUpsertRequest request, Authentication authentication,
+            AuditContext auditContext) {
         Content content = validate(request);
         User actor = actor(authentication);
-        Instant now = clock.instant();
+        requireAdminContext(actor, auditContext);
         ReportDisclaimer disclaimer = new ReportDisclaimer();
         disclaimer.setDisclaimerId(UUID.randomUUID());
         disclaimer.setVersion(repository.nextVersion());
@@ -68,35 +76,43 @@ public class ReportDisclaimerService {
         disclaimer.setStatus(ReportDisclaimerStatus.DRAFT);
         disclaimer.setCreatedSource(ReportDisclaimerSource.ADMIN);
         disclaimer.setCreatedBy(actor.getUserId());
-        disclaimer.setCreatedAt(now);
+        auditAdapter.insert(disclaimer, auditContext);
         return response(repository.save(disclaimer));
     }
 
     @Transactional
-    public ReportDisclaimerResponse cloneActive(Authentication authentication) {
+    public ReportDisclaimerResponse cloneActive(Authentication authentication, AuditContext auditContext) {
         ReportDisclaimer active = lockedActive()
                 .orElseThrow(() -> new IllegalStateException("Exactly one ACTIVE report disclaimer is required"));
-        return create(new DisclaimerUpsertRequest(active.getTitle(), active.getContent()), authentication);
+        return create(new DisclaimerUpsertRequest(active.getTitle(), active.getContent()),
+                authentication, auditContext);
     }
 
     @Transactional
-    public ReportDisclaimerResponse update(UUID id, DisclaimerUpsertRequest request, Authentication authentication) {
+    public ReportDisclaimerResponse update(UUID id, DisclaimerUpsertRequest request, Authentication authentication,
+            AuditContext auditContext) {
         Content content = validate(request);
         ReportDisclaimer disclaimer = repository.findByIdForUpdate(id).orElseThrow(ReportDisclaimerService::notFound);
         if (disclaimer.getStatus() != ReportDisclaimerStatus.DRAFT) {
             throw immutableDisclaimer();
         }
         User actor = actor(authentication);
+        requireAdminContext(actor, auditContext);
+        if (disclaimer.getTitle().equals(content.title())
+                && disclaimer.getContent().equals(content.content())) {
+            return response(disclaimer);
+        }
         disclaimer.setTitle(content.title());
         disclaimer.setContent(content.content());
         disclaimer.setContentSha256(sha256(content.content()));
         disclaimer.setUpdatedBy(actor.getUserId());
         disclaimer.setUpdatedAt(clock.instant());
+        auditAdapter.update(disclaimer, auditContext);
         return response(disclaimer);
     }
 
     @Transactional
-    public ReportDisclaimerResponse activate(UUID id, Authentication authentication) {
+    public ReportDisclaimerResponse activate(UUID id, Authentication authentication, AuditContext auditContext) {
         List<ReportDisclaimer> locked = repository.lockAllInStableOrder();
         ReportDisclaimer current = locked.stream()
                 .filter(value -> value.getStatus() == ReportDisclaimerStatus.ACTIVE)
@@ -112,7 +128,9 @@ public class ReportDisclaimerService {
             throw immutableDisclaimer();
         }
         User actor = actor(authentication);
+        requireAdminContext(actor, auditContext);
         Instant now = clock.instant();
+        auditAdapter.update(current, auditContext);
         current.setStatus(ReportDisclaimerStatus.RETIRED);
         current.setRetiredAt(now);
         // Flush the retirement before promoting the target so the partial unique
@@ -121,7 +139,16 @@ public class ReportDisclaimerService {
         target.setStatus(ReportDisclaimerStatus.ACTIVE);
         target.setActivatedBy(actor.getUserId());
         target.setActivatedAt(now);
+        auditAdapter.update(target, auditContext);
         return response(target);
+    }
+
+    private static void requireAdminContext(User actor, AuditContext auditContext) {
+        if (auditContext == null || auditContext.origin() != AuditOrigin.ADMIN
+                || actor.getUserId() == null
+                || !auditContext.actor().equals("ADM:" + actor.getUserId())) {
+            throw new AuditContextException("Report disclaimer audit actor does not match the verified ADMIN");
+        }
     }
 
     private ReportDisclaimer require(UUID id) {

@@ -1,6 +1,7 @@
 package com.mnk.identipatia.controller;
 
 import com.mnk.identipatia.advice.GlobalExceptionHandler;
+import com.mnk.identipatia.audit.AuditContext;
 import com.mnk.identipatia.config.JwtAuthenticationFilter;
 import com.mnk.identipatia.config.SecurityConfig;
 import com.mnk.identipatia.dto.DocumentRecognitionResponse;
@@ -91,17 +92,22 @@ class UserSecurityWebMvcTest {
     private UserRepository userRepository;
 
     @MockBean
+    private UserAuditContextResolver auditContexts;
+
+    @MockBean
     private Clock clock;
 
     @BeforeEach
     void configureClock() {
         when(clock.instant()).thenReturn(Instant.parse("2026-10-22T12:00:00Z"));
         when(clock.getZone()).thenReturn(ZoneOffset.UTC);
+        when(auditContexts.registration(any())).thenReturn(AuditContext.registration("127.0.0.1"));
+        when(auditContexts.admin(any(), any())).thenReturn(AuditContext.admin(1, "127.0.0.1"));
     }
 
     @Test
     void anonymousUserCanRegisterOnlyThroughTheStandardRegistrationContract() throws Exception {
-        when(userService.registerStandard(any())).thenReturn(new StandardUserRegistrationResponse(true));
+        when(userService.registerStandard(any(), any())).thenReturn(new StandardUserRegistrationResponse(true));
 
         mockMvc.perform(post("/users")
                         .with(csrf())
@@ -114,12 +120,12 @@ class UserSecurityWebMvcTest {
                 .andExpect(jsonPath("$.userType").doesNotExist())
                 .andExpect(jsonPath("$.status").doesNotExist());
 
-        verify(userService).registerStandard(any());
+        verify(userService).registerStandard(any(), eq(AuditContext.registration("127.0.0.1")));
     }
 
     @Test
     void legacyPhoneIsIgnoredForStandardRegistration() throws Exception {
-        when(userService.registerStandard(any())).thenReturn(new StandardUserRegistrationResponse(true));
+        when(userService.registerStandard(any(), any())).thenReturn(new StandardUserRegistrationResponse(true));
         String legacyRequest = STANDARD_REGISTRATION.replace(
                 "\"mobilePhone\":", "\"phone\": \"016543210\",\n  \"mobilePhone\":");
 
@@ -133,7 +139,7 @@ class UserSecurityWebMvcTest {
     @Test
     @WithMockUser(roles = "ADMIN")
     void legacyPhoneIsIgnoredForAdministrativeUpdate() throws Exception {
-        when(userService.update(eq(1L), any())).thenReturn(userDto());
+        when(userService.update(eq(1L), any(), any())).thenReturn(userDto());
         String legacyRequest = adminUserJson().replace(
                 "\"mobilePhone\":", "\"phone\": \"016543210\",\n  \"mobilePhone\":");
 
@@ -282,8 +288,8 @@ class UserSecurityWebMvcTest {
                 .thenReturn(new PagedResponse<>(List.of(user), 0, 20, 1, 1, true, true));
         when(userService.findById(1L)).thenReturn(user);
         when(userService.findByDoi("12345678")).thenReturn(user);
-        when(userService.update(eq(1L), any())).thenReturn(user);
-        when(userService.updateAll(eq(1L), any())).thenReturn(user);
+        when(userService.update(eq(1L), any(), any())).thenReturn(user);
+        when(userService.updateAll(eq(1L), any(), any())).thenReturn(user);
 
         mockMvc.perform(get("/users"))
                 .andExpect(status().isOk())
@@ -309,6 +315,9 @@ class UserSecurityWebMvcTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.phone").doesNotExist());
         mockMvc.perform(delete("/users/1")).andExpect(status().isNoContent());
+        verify(userService).update(eq(1L), any(), eq(AuditContext.admin(1, "127.0.0.1")));
+        verify(userService).updateAll(eq(1L), any(), eq(AuditContext.admin(1, "127.0.0.1")));
+        verify(userService).delete(eq(1L), eq(AuditContext.admin(1, "127.0.0.1")));
     }
 
     @Test

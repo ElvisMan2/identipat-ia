@@ -1,5 +1,9 @@
 package com.mnk.identipatia.service;
 
+import com.mnk.identipatia.audit.AuditContext;
+import com.mnk.identipatia.audit.AuditContextException;
+import com.mnk.identipatia.audit.AuditValuesFactory;
+import com.mnk.identipatia.audit.JpaAuditAdapter;
 import com.mnk.identipatia.dto.DocumentRecognitionRequest;
 import com.mnk.identipatia.dto.DocumentRecognitionResponse;
 import com.mnk.identipatia.dto.StandardUserRegistrationRequest;
@@ -16,19 +20,23 @@ import com.mnk.identipatia.repository.StandardSessionRepository;
 import com.mnk.identipatia.legal.repository.UserTermsAcceptanceRepository;
 import com.mnk.identipatia.legal.service.TermsAcceptanceService;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentMatchers;
 import org.mockito.ArgumentCaptor;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 
@@ -65,8 +73,22 @@ class UserServiceTest {
     @Mock
     private UserTermsAcceptanceRepository termsAcceptanceRepository;
 
-    @InjectMocks
+    @Mock
+    private UserCsvExporter userCsvExporter;
+
     private UserService userService;
+
+    private static final AuditContext REGISTRATION = AuditContext.registration("192.0.2.7");
+    private static final AuditContext ADMIN = AuditContext.admin(42, "192.0.2.7");
+    private static final Instant AUDIT_TIME = Instant.parse("2026-12-17T12:00:00Z");
+
+    @BeforeEach
+    void setUp() {
+        userService = new UserService(userRepository, userMapper, passwordEncoder,
+                standardSessionRepository, userCsvExporter, termsAcceptanceService,
+                termsAcceptanceRepository,
+                new JpaAuditAdapter(new AuditValuesFactory(Clock.fixed(AUDIT_TIME, ZoneOffset.UTC))));
+    }
 
     @Test
     void registerStandardForcesStandardActiveAndPasswordlessUser() {
@@ -75,21 +97,25 @@ class UserServiceTest {
 
         when(userRepository.existsByDoi(request.getDoi())).thenReturn(false);
         when(userMapper.toEntity(request)).thenReturn(mappedUser);
+        when(userRepository.saveAndFlush(mappedUser)).thenAnswer(invocation -> {
+            mappedUser.setUserId(17L);
+            return mappedUser;
+        });
 
-        StandardUserRegistrationResponse response = userService.registerStandard(request);
+        StandardUserRegistrationResponse response = userService.registerStandard(request, REGISTRATION);
 
         ArgumentCaptor<User> savedUser = ArgumentCaptor.forClass(User.class);
         verify(userRepository).saveAndFlush(savedUser.capture());
         assertEquals("STANDARD", savedUser.getValue().getUserType());
         assertEquals("A", savedUser.getValue().getStatus());
         assertNull(savedUser.getValue().getPassword());
-        assertNull(savedUser.getValue().getUserId());
-        assertNotNull(savedUser.getValue().getCreationDate());
+        assertEquals(17L, savedUser.getValue().getUserId());
+        assertEquals(LocalDateTime.ofInstant(AUDIT_TIME, ZoneOffset.UTC), savedUser.getValue().getCreationDate());
         assertEquals(true, response.isRegistered());
         verifyNoInteractions(passwordEncoder);
-        verify(termsAcceptanceService).acceptCurrent(null,
+        verify(termsAcceptanceService).acceptCurrent(17L,
                 "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                TermsAcceptanceService.STANDARD_REGISTRATION);
+                TermsAcceptanceService.STANDARD_REGISTRATION, AuditContext.registrationTerms("192.0.2.7"));
     }
 
     @Test
@@ -97,11 +123,45 @@ class UserServiceTest {
         StandardUserRegistrationRequest request = registrationRequest("12345678", "DNI");
         when(userRepository.existsByDoi(request.getDoi())).thenReturn(true);
 
-        assertThrows(InvalidUserDataException.class, () -> userService.registerStandard(request));
+        assertThrows(InvalidUserDataException.class, () -> userService.registerStandard(request, REGISTRATION));
 
         verify(userMapper, never()).toEntity(any(StandardUserRegistrationRequest.class));
         verify(userRepository, never()).saveAndFlush(any(User.class));
         verifyNoInteractions(passwordEncoder);
+    }
+
+    @Test
+    void registrationStampsOnlyInitialInsertBeforeGeneratedIdAndKeepsInsAfterIdAssignment() {
+        StandardUserRegistrationRequest request = registrationRequest("12345678", "DNI");
+        User user = new User();
+        when(userMapper.toEntity(request)).thenReturn(user);
+        when(userRepository.saveAndFlush(user)).thenAnswer(invocation -> {
+            assertNull(user.getUserId());
+            assertEquals("REG:STANDARD", auditField(user, "insertionActor"));
+            assertEquals("192.0.2.7", auditField(user, "insertionHost"));
+            assertNull(auditField(user, "updateActor"));
+            user.setUserId(17L);
+            return user;
+        });
+
+        userService.registerStandard(request, REGISTRATION);
+
+        assertEquals(17L, user.getUserId());
+        assertEquals("REG:STANDARD", auditField(user, "insertionActor"));
+        assertEquals(LocalDateTime.ofInstant(AUDIT_TIME, ZoneOffset.UTC), user.getCreationDate());
+        verify(termsAcceptanceService).acceptCurrent(17L,
+                request.getLegalAcceptance().contentHash(), TermsAcceptanceService.STANDARD_REGISTRATION,
+                AuditContext.registrationTerms("192.0.2.7"));
+    }
+
+    @Test
+    void registrationRejectsMissingOrHumanContextBeforeWriting() {
+        StandardUserRegistrationRequest request = registrationRequest("12345678", "DNI");
+        assertThrows(AuditContextException.class, () -> userService.registerStandard(request, null));
+        assertThrows(AuditContextException.class, () -> userService.registerStandard(request, ADMIN));
+        assertThrows(AuditContextException.class,
+                () -> userService.registerStandard(request, AuditContext.registrationTerms("192.0.2.7")));
+        verifyNoInteractions(userRepository, userMapper, termsAcceptanceService);
     }
 
     @Test
@@ -197,7 +257,7 @@ class UserServiceTest {
         when(userRepository.save(existing)).thenReturn(existing);
         when(userMapper.toDto(existing)).thenReturn(expected);
 
-        assertEquals(expected, userService.update(7L, request));
+        assertEquals(expected, userService.update(7L, request, ADMIN));
         assertEquals(7L, existing.getUserId());
         assertEquals(creationDate, existing.getCreationDate());
         assertEquals("Luis", existing.getFirstName());
@@ -216,13 +276,91 @@ class UserServiceTest {
     }
 
     @Test
+    void updateStampsAdminActorOnlyForARealChangeAndPreservesInsertion() {
+        User user = user();
+        user.setFirstName("Ana");
+        user.setCreationDate(LocalDateTime.of(2025, 1, 1, 10, 0));
+        UserDTO request = userDTO(null, "Luis", null, null, null, null);
+        when(userRepository.findById(7L)).thenReturn(Optional.of(user));
+        when(userRepository.save(user)).thenReturn(user);
+
+        userService.update(7L, request, ADMIN);
+
+        assertEquals("ADM:42", auditField(user, "updateActor"));
+        assertEquals(AUDIT_TIME, auditField(user, "updateAt"));
+        assertEquals("192.0.2.7", auditField(user, "updateHost"));
+        assertEquals(LocalDateTime.of(2025, 1, 1, 10, 0), user.getCreationDate());
+        assertNull(auditField(user, "insertionActor"));
+    }
+
+    @Test
+    void unchangedPartialUpdateDoesNotCreateAuditUpdate() {
+        User user = user();
+        UserDTO request = userDTO(null, null, null, null, null, null);
+        user.setBirthDate(request.getBirthDate());
+        user.setGender(request.getGender());
+        user.setEmail(request.getEmail());
+        user.setMobilePhone(request.getMobilePhone());
+        user.setUserType(request.getUserType());
+        user.setProfession(request.getProfession());
+        when(userRepository.findById(7L)).thenReturn(Optional.of(user));
+        when(userRepository.save(user)).thenReturn(user);
+
+        userService.update(7L, request, ADMIN);
+
+        assertNull(auditField(user, "updateActor"));
+        verify(userRepository).save(user);
+    }
+
+    @Test
+    void unchangedFullUpdateDoesNotCreateAuditUpdate() {
+        UserDTO request = userDTO(null, "Ana", "Torres", "Salas", "12345678", "DNI");
+        User user = user();
+        user.setFirstName(request.getFirstName());
+        user.setPaternalLastName(request.getPaternalLastName());
+        user.setMaternalLastName(request.getMaternalLastName());
+        user.setDoi(request.getDoi());
+        user.setDoiType(request.getDoiType());
+        user.setBirthDate(request.getBirthDate());
+        user.setGender(request.getGender());
+        user.setEmail(request.getEmail());
+        user.setMobilePhone(request.getMobilePhone());
+        user.setUserType(request.getUserType());
+        user.setProfession(request.getProfession());
+        when(userRepository.findById(7L)).thenReturn(Optional.of(user));
+        when(userRepository.save(user)).thenReturn(user);
+
+        userService.updateAll(7L, request, ADMIN);
+
+        assertNull(auditField(user, "updateActor"));
+        verify(userRepository).save(user);
+    }
+
+    @Test
+    void fullUpdateAuditsChangesButKeepsInsAndRejectsInvalidActor() {
+        User user = user();
+        user.setUserId(7L);
+        user.setCreationDate(LocalDateTime.of(2025, 1, 1, 10, 0));
+        UserDTO request = userDTO(null, "Luis", "Ramos", "Diaz", "87654321", "CE");
+        when(userRepository.findById(7L)).thenReturn(Optional.of(user));
+        when(userRepository.save(user)).thenReturn(user);
+
+        userService.updateAll(7L, request, ADMIN);
+
+        assertEquals("ADM:42", auditField(user, "updateActor"));
+        assertEquals(LocalDateTime.of(2025, 1, 1, 10, 0), user.getCreationDate());
+        assertThrows(AuditContextException.class, () -> userService.updateAll(7L, request, REGISTRATION));
+    }
+
+    @Test
     void deleteRemovesExistingUser() {
         User existing = user();
         when(userRepository.findById(7L)).thenReturn(Optional.of(existing));
 
-        userService.delete(7L);
+        userService.delete(7L, ADMIN);
 
         verify(userRepository).delete(existing);
+        assertNull(auditField(existing, "updateActor"));
     }
 
     @Test
@@ -232,11 +370,30 @@ class UserServiceTest {
         when(userRepository.findById(7L)).thenReturn(Optional.of(existing));
         when(standardSessionRepository.existsByUserUserId(7L)).thenReturn(true);
 
-        userService.delete(7L);
+        userService.delete(7L, ADMIN);
 
         assertEquals("I", existing.getStatus());
         verify(userRepository).save(existing);
         verify(userRepository, never()).delete(existing);
+        assertEquals("ADM:42", auditField(existing, "updateActor"));
+        assertEquals(AUDIT_TIME, auditField(existing, "updateAt"));
+    }
+
+    @Test
+    void deletingAlreadyInactiveUserDoesNotCreateAnotherAuditUpdate() {
+        User user = user();
+        user.setStatus("I");
+        when(userRepository.findById(7L)).thenReturn(Optional.of(user));
+        when(standardSessionRepository.existsByUserUserId(7L)).thenReturn(true);
+
+        userService.delete(7L, ADMIN);
+
+        assertNull(auditField(user, "updateActor"));
+        verify(userRepository).save(user);
+    }
+
+    private static Object auditField(User user, String field) {
+        return ReflectionTestUtils.getField(user, field);
     }
 
     @Test
@@ -244,8 +401,8 @@ class UserServiceTest {
         when(userRepository.findById(7L)).thenReturn(Optional.empty());
 
         assertThrows(UserNotFoundException.class, () -> userService.findById(7L));
-        assertThrows(UserNotFoundException.class, () -> userService.update(7L, userDTO(null, "Luis", "Ramos", "Diaz", "87654321", "CE")));
-        assertThrows(UserNotFoundException.class, () -> userService.delete(7L));
+        assertThrows(UserNotFoundException.class, () -> userService.update(7L, userDTO(null, "Luis", "Ramos", "Diaz", "87654321", "CE"), ADMIN));
+        assertThrows(UserNotFoundException.class, () -> userService.delete(7L, ADMIN));
         verifyNoInteractions(userMapper);
     }
 

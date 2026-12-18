@@ -13,6 +13,8 @@ public record AuditContext(AuditOrigin origin, String actor, String host) {
         String prefix = switch (origin) {
             case ADMIN -> "ADM:";
             case STANDARD -> "STD:";
+            case REGISTRATION -> "REG:";
+            case PREAUTHENTICATION -> "PRE:";
             case PROCESS -> "PRC:";
             case BOOTSTRAP -> "BST:";
         };
@@ -20,16 +22,27 @@ public record AuditContext(AuditOrigin origin, String actor, String host) {
             throw new AuditContextException("Audit actor does not match origin");
         }
         String suffix = actor.substring(prefix.length());
-        if (origin == AuditOrigin.ADMIN || origin == AuditOrigin.STANDARD) {
-            if (!suffix.matches("[1-9][0-9]*")) {
-                throw new AuditContextException("Audit user ID is invalid");
-            }
-            try {
-                if (Long.parseLong(suffix) <= 0) {
-                    throw new NumberFormatException();
+        if (origin == AuditOrigin.ADMIN || origin == AuditOrigin.STANDARD
+                || origin == AuditOrigin.REGISTRATION || origin == AuditOrigin.PREAUTHENTICATION) {
+            if (origin == AuditOrigin.REGISTRATION) {
+                if (!"STANDARD".equals(suffix) && !"TERMS".equals(suffix)) {
+                    throw new AuditContextException("Audit registration actor is invalid");
                 }
-            } catch (NumberFormatException ex) {
-                throw new AuditContextException("Audit user ID is invalid");
+            } else if (origin == AuditOrigin.PREAUTHENTICATION) {
+                if (!"SESSION_CREATE".equals(suffix)) {
+                    throw new AuditContextException("Audit preauthentication actor is invalid");
+                }
+            } else {
+                if (!suffix.matches("[1-9][0-9]*")) {
+                    throw new AuditContextException("Audit user ID is invalid");
+                }
+                try {
+                    if (Long.parseLong(suffix) <= 0) {
+                        throw new NumberFormatException();
+                    }
+                } catch (NumberFormatException ex) {
+                    throw new AuditContextException("Audit user ID is invalid");
+                }
             }
             if (!host.equals(ClientIpResolver.canonicalIp(host))) {
                 throw new AuditContextException("Audit client IP is invalid");
@@ -57,6 +70,24 @@ public record AuditContext(AuditOrigin origin, String actor, String host) {
 
     public static AuditContext standard(long resolvedUserId, String verifiedClientIp) {
         return human(AuditOrigin.STANDARD, resolvedUserId, verifiedClientIp);
+    }
+
+    /** Only for the initial STANDARD user insert, before a generated ID exists. */
+    public static AuditContext registration(String verifiedClientIp) {
+        return new AuditContext(AuditOrigin.REGISTRATION, "REG:STANDARD",
+                ClientIpResolver.canonicalIp(verifiedClientIp));
+    }
+
+    /** Only for the terms acceptance INSERT tied to an initial registration. */
+    public static AuditContext registrationTerms(String verifiedClientIp) {
+        return new AuditContext(AuditOrigin.REGISTRATION, "REG:TERMS",
+                ClientIpResolver.canonicalIp(verifiedClientIp));
+    }
+
+    /** Only for a session INSERT before the requester has a verified identity. */
+    public static AuditContext preauthenticationSessionCreate(String verifiedClientIp) {
+        return new AuditContext(AuditOrigin.PREAUTHENTICATION, "PRE:SESSION_CREATE",
+                ClientIpResolver.canonicalIp(verifiedClientIp));
     }
 
     private static AuditContext human(AuditOrigin origin, long id, String ip) {

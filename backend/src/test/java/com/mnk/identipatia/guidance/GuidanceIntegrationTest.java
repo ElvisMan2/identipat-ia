@@ -298,8 +298,10 @@ class GuidanceIntegrationTest {
         UUID first;
         UUID second;
         try (var pool = Executors.newFixedThreadPool(2)) {
-            var a = pool.submit(() -> { createStart.await(); return guideService.create(request, authentication); });
-            var b = pool.submit(() -> { createStart.await(); return guideService.create(request, authentication); });
+            var a = pool.submit(() -> { createStart.await(); return guideService.create(request, authentication,
+                    com.mnk.identipatia.audit.AuditContext.admin(admin.getUserId(), "127.0.0.1")); });
+            var b = pool.submit(() -> { createStart.await(); return guideService.create(request, authentication,
+                    com.mnk.identipatia.audit.AuditContext.admin(admin.getUserId(), "127.0.0.1")); });
             createStart.countDown();
             var firstResponse = a.get();
             var secondResponse = b.get();
@@ -310,8 +312,10 @@ class GuidanceIntegrationTest {
 
         CountDownLatch activateStart = new CountDownLatch(1);
         try (var pool = Executors.newFixedThreadPool(2)) {
-            var a = pool.submit(() -> { activateStart.await(); return guideService.activate(first, authentication); });
-            var b = pool.submit(() -> { activateStart.await(); return guideService.activate(second, authentication); });
+            var a = pool.submit(() -> { activateStart.await(); return guideService.activate(first, authentication,
+                    com.mnk.identipatia.audit.AuditContext.admin(admin.getUserId(), "127.0.0.1")); });
+            var b = pool.submit(() -> { activateStart.await(); return guideService.activate(second, authentication,
+                    com.mnk.identipatia.audit.AuditContext.admin(admin.getUserId(), "127.0.0.1")); });
             activateStart.countDown();
             a.get();
             b.get();
