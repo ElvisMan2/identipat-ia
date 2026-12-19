@@ -1,5 +1,11 @@
 package com.mnk.identipatia.guidance;
 
+import com.mnk.identipatia.provisioning.e.EIsolatedDatabase;
+import com.mnk.identipatia.provisioning.e.EV18Fixtures;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.junit.jupiter.api.AfterEach;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mnk.identipatia.analysis.model.Analysis;
@@ -19,12 +25,10 @@ import com.mnk.identipatia.guidance.service.ProtectionGuideService;
 import com.mnk.identipatia.model.User;
 import com.mnk.identipatia.repository.UserRepository;
 import com.mnk.identipatia.service.JwtService;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -32,9 +36,6 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.Instant;
 import java.util.List;
@@ -53,12 +54,26 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
-@Testcontainers
+@org.junit.jupiter.api.parallel.ResourceLock("IDENTIPAT_E_PORT")
+@org.junit.jupiter.api.parallel.Execution(org.junit.jupiter.api.parallel.ExecutionMode.SAME_THREAD)
+@org.springframework.test.annotation.DirtiesContext(classMode = org.springframework.test.annotation.DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 class GuidanceIntegrationTest {
-    @Container
-    @ServiceConnection
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16")
-            .withDatabaseName("identipat_guidance_test");
+    private static EIsolatedDatabase database;
+    private static final java.util.concurrent.atomic.AtomicInteger SCENARIO =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    @DynamicPropertySource
+    static void provision(DynamicPropertyRegistry registry) throws Exception {
+        database = EIsolatedDatabase.open("guidance_" + SCENARIO.incrementAndGet());
+        database.register(registry);
+    }
+
+    @AfterEach
+    void closeDatabase() {
+        if (database != null) { database.close(); database = null; }
+    }
+
+    private EV18Fixtures fixtures() { return new EV18Fixtures(database); }
 
     @Autowired MockMvc mockMvc;
     @Autowired ObjectMapper objectMapper;
@@ -72,34 +87,14 @@ class GuidanceIntegrationTest {
     @Autowired ProtectionGuideContentHasher hasher;
     @Autowired JwtService jwtService;
 
-    @BeforeEach
-    void resetDatabase() {
-        jdbc.update("delete from guidance_views");
-        jdbc.update("delete from analysis_report_contexts");
-        jdbc.update("delete from analysis_results");
-        jdbc.update("delete from ai_invocations");
-        jdbc.update("delete from analysis_inputs");
-        jdbc.update("delete from analyses");
-        jdbc.update("delete from protection_guides where created_source='ADMIN'");
-        jdbc.update("""
-                delete from protection_guides
-                where guide_id in ('00000000-0000-0000-0000-000000000201',
-                    '00000000-0000-0000-0000-000000000202')
-                """);
-        jdbc.update("""
-                update protection_guides set status='ACTIVE', retired_at=null
-                where created_source='SYSTEM' and version=1
-                """);
-        jdbc.update("update protection_guide_version_counters set next_version=2");
-        userRepository.deleteAll();
-    }
-
     @Test
     void migrationSeedsSevenSafeActiveGuidesWithMatchingCanonicalHashesAndCounters() {
         var guides = guideRepository.findAll();
-        assertThat(guides).hasSize(7).allSatisfy(guide -> {
-            assertThat(guide.getVersion()).isEqualTo(1);
-            assertThat(guide.getStatus()).isEqualTo(ProtectionGuideStatus.ACTIVE);
+        assertThat(guides).hasSize(database.manifest().guides().size()).allSatisfy(guide -> {
+            var approved = database.manifest().guides().stream()
+                    .filter(value -> value.id().equals(guide.getGuideId())).findFirst().orElseThrow();
+            assertThat(guide.getVersion()).isEqualTo(approved.version());
+            assertThat(guide.getStatus().name()).isEqualTo(approved.status());
             assertThat(guide.getCreatedBy()).isNull();
             assertThat(guide.getNextStepsContentHtml())
                     .isEqualTo(sanitizer.sanitize(guide.getNextStepsContentHtml()));
@@ -107,15 +102,27 @@ class GuidanceIntegrationTest {
                     guide.getShortDescription(), guide.getNextStepsContentHtml()));
         });
         assertThat(jdbc.queryForObject(
-                "select count(*) from protection_guide_version_counters where next_version=2", Integer.class))
+                "select count(*) from \"USR_IDENTIPAT_IA\".\"TG_CONTADOR_VERSION_GUIA\"", Integer.class))
                 .isEqualTo(7);
+        for (ProtectionType type : ProtectionType.values()) {
+            long highest = database.manifest().guides().stream()
+                    .filter(value -> value.type() == type).mapToLong(value -> value.version()).max().orElseThrow();
+            assertThat(fixtures().nextGuideVersion(type.name())).isEqualTo(highest + 1);
+        }
         assertThat(org.assertj.core.api.Assertions.catchThrowable(() -> jdbc.update("""
-                insert into protection_guides(guide_id,protection_type,version,status,short_description,
-                    next_steps_content_html,content_sha256,created_source,created_at,activated_at,last_verified_at)
-                select gen_random_uuid(),protection_type,99,'ACTIVE',short_description,
-                    next_steps_content_html,content_sha256,'SYSTEM',current_timestamp,current_timestamp,current_timestamp
-                from protection_guides where protection_type='UTILITY_MODEL' and status='ACTIVE'
-                """))).isNotNull();
+                insert into "USR_IDENTIPAT_IA"."TC_GUIA_PROTECCION"
+                ("UU_ID_GUIA","VC_TIPO_PROTECCION","NU_VERSION","VC_ESTADO","VC_DESCRIPCION_CORTA",
+                 "CL_CONTENIDO_PASOS_HTML","CH_HASH_CONTENIDO","VC_ORIGEN_REGISTRO",
+                 "NU_ID_USUARIO_CREADOR","DT_FECHA_INS","DT_FECHA_ACTIVACION",
+                 "DT_ULTIMA_VERIFICACION","VC_USR_INS","VC_HOST_INS")
+                select gen_random_uuid(),"VC_TIPO_PROTECCION",?,'ACTIVE',"VC_DESCRIPCION_CORTA",
+                    "CL_CONTENIDO_PASOS_HTML","CH_HASH_CONTENIDO",'ADMIN',?,current_timestamp,
+                    current_timestamp,current_timestamp,?,?
+                from "USR_IDENTIPAT_IA"."TC_GUIA_PROTECCION"
+                where "VC_TIPO_PROTECCION"='UTILITY_MODEL' and "VC_ESTADO"='ACTIVE'
+                """, fixtures().nextGuideVersion("UTILITY_MODEL"), fixtures().initialAdminId(),
+                fixtures().admin().actor(),
+                fixtures().admin().host()))).isNotNull();
     }
 
     @Test
@@ -130,13 +137,13 @@ class GuidanceIntegrationTest {
                 .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
                 .andExpect(jsonPath("$.guidanceVersion").value("analysis-guidance/1.0"))
                 .andExpect(jsonPath("$.modalities[0].protectionType").value("UTILITY_MODEL"))
-                .andExpect(jsonPath("$.modalities[0].guideVersion").value(1))
+                .andExpect(jsonPath("$.modalities[0].guideVersion").value(fixtures().activeGuideVersion("UTILITY_MODEL")))
                 .andExpect(jsonPath("$.modalities[0].nextSteps.contentHtml").isNotEmpty())
                 .andExpect(jsonPath("$.modalities[1].protectionType").value("INVENTION_PATENT"))
                 .andExpect(jsonPath("$.modalities[1].name").value("Patente de invención"))
                 .andExpect(jsonPath("$.modalities[1].applicability").value("UNLIKELY"))
                 .andExpect(jsonPath("$.modalities[1].applicabilityLabel").value("La relación es limitada"))
-                .andExpect(jsonPath("$.modalities[1].guideVersion").value(1))
+                .andExpect(jsonPath("$.modalities[1].guideVersion").value(fixtures().activeGuideVersion("INVENTION_PATENT")))
                 .andExpect(jsonPath("$.modalities[1].shortDescription").isNotEmpty())
                 .andExpect(jsonPath("$.modalities[1].lastVerifiedAt").isNotEmpty())
                 .andExpect(jsonPath("$.modalities[1].nextSteps").isEmpty());
@@ -145,13 +152,14 @@ class GuidanceIntegrationTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.protectionType").value("UTILITY_MODEL"))
-                .andExpect(jsonPath("$.version").value(1))
+                .andExpect(jsonPath("$.version").value(fixtures().activeGuideVersion("UTILITY_MODEL")))
                 .andExpect(jsonPath("$.status").value("ACTIVE"));
 
+        long nextVersion = fixtures().nextGuideVersion("UTILITY_MODEL");
         String clone = mockMvc.perform(post("/admin/protection-guides/active/UTILITY_MODEL/draft")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.version").value(2))
+                .andExpect(jsonPath("$.version").value(nextVersion))
                 .andReturn().getResponse().getContentAsString();
         UUID draftId = UUID.fromString(objectMapper.readTree(clone).path("guideId").asText());
         mockMvc.perform(put("/admin/protection-guides/{id}", draftId)
@@ -175,7 +183,7 @@ class GuidanceIntegrationTest {
         mockMvc.perform(get("/analyses/{id}/guidance", analysisId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.modalities[0].guideVersion").value(2))
+                .andExpect(jsonPath("$.modalities[0].guideVersion").value(nextVersion))
                 .andExpect(jsonPath("$.modalities[0].nextSteps.contentHtml").value(
                         org.hamcrest.Matchers.containsString("Nueva orientación")));
         mockMvc.perform(put("/admin/protection-guides/{id}", draftId)
@@ -209,10 +217,8 @@ class GuidanceIntegrationTest {
                 .andExpect(status().isUnauthorized());
         mockMvc.perform(get("/admin/protection-guides")).andExpect(status().isUnauthorized());
 
-        StoredAnalysisResult stored = resultRepository.findById(completed).orElseThrow();
-        stored.setSchemaVersion("analysis-result/9.0");
-        stored.setResultJson(objectMapper.readTree("{\"schemaVersion\":\"analysis-result/9.0\"}"));
-        resultRepository.saveAndFlush(stored);
+        fixtures().replaceResultForNegativeCase(completed,
+                objectMapper.readTree("{\"schemaVersion\":\"analysis-result/9.0\"}"));
         mockMvc.perform(get("/analyses/{id}/guidance", completed)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken))
                 .andExpect(status().isConflict())
@@ -225,9 +231,11 @@ class GuidanceIntegrationTest {
         String token = jwtService.generateToken(admin.getDoi());
         UUID withOptions = completedAnalysis(admin, resultJson());
         jdbc.update("""
-                update protection_guides set status='RETIRED', retired_at=current_timestamp
-                where protection_type='UTILITY_MODEL' and status='ACTIVE'
-                """);
+                update "USR_IDENTIPAT_IA"."TC_GUIA_PROTECCION"
+                set "VC_ESTADO"='RETIRED', "DT_FECHA_RETIRO"=current_timestamp,
+                    "VC_USR_UPD"=?, "DT_FECHA_UPD"=current_timestamp, "VC_HOST_UPD"=?
+                where "VC_TIPO_PROTECCION"='UTILITY_MODEL' and "VC_ESTADO"='ACTIVE'
+                """, fixtures().admin().actor(), fixtures().admin().host());
 
         mockMvc.perform(get("/analyses/{id}/guidance", withOptions)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
@@ -294,6 +302,7 @@ class GuidanceIntegrationTest {
         var request = new ProtectionGuideCreateRequest(ProtectionType.TRADE_SECRET,
                 "Protege información confidencial bajo medidas razonables de reserva y control.",
                 "<p>Contenido administrado seguro.</p>");
+        long nextVersion = fixtures().nextGuideVersion("TRADE_SECRET");
         CountDownLatch createStart = new CountDownLatch(1);
         UUID first;
         UUID second;
@@ -305,7 +314,8 @@ class GuidanceIntegrationTest {
             createStart.countDown();
             var firstResponse = a.get();
             var secondResponse = b.get();
-            assertThat(List.of(firstResponse.version(), secondResponse.version())).containsExactlyInAnyOrder(2L, 3L);
+            assertThat(List.of(firstResponse.version(), secondResponse.version()))
+                    .containsExactlyInAnyOrder(nextVersion, nextVersion + 1);
             first = firstResponse.guideId();
             second = secondResponse.guideId();
         }
@@ -321,8 +331,8 @@ class GuidanceIntegrationTest {
             b.get();
         }
         assertThat(jdbc.queryForObject("""
-                select count(*) from protection_guides
-                where protection_type='TRADE_SECRET' and status='ACTIVE'
+                select count(*) from "USR_IDENTIPAT_IA"."TC_GUIA_PROTECCION"
+                where "VC_TIPO_PROTECCION"='TRADE_SECRET' and "VC_ESTADO"='ACTIVE'
                 """, Integer.class)).isEqualTo(1);
     }
 
@@ -333,7 +343,7 @@ class GuidanceIntegrationTest {
         user.setUserType("ADMIN");
         user.setStatus("A");
         user.setPassword("unused-for-direct-jwt-test");
-        return userRepository.saveAndFlush(user);
+        return userRepository.saveAndFlush(fixtures().inserted(user));
     }
 
     private UsernamePasswordAuthenticationToken authentication(User admin) {
@@ -354,7 +364,7 @@ class GuidanceIntegrationTest {
             analysis.setFailedAt(now);
             analysis.setFailureCode("WORKER_PROCESSING_ERROR");
         }
-        return analysisRepository.saveAndFlush(analysis).getAnalysisId();
+        return analysisRepository.saveAndFlush(fixtures().inserted(analysis)).getAnalysisId();
     }
 
     private UUID completedAnalysis(User owner, JsonNode json) {
@@ -364,13 +374,14 @@ class GuidanceIntegrationTest {
         analysis.setStatus(AnalysisStatus.COMPLETED);
         analysis.setCompletedAt(now);
         analysis.setUpdatedAt(now);
-        analysisRepository.saveAndFlush(analysis);
+        analysisRepository.saveAndFlush(fixtures().updatedByProcess(analysis,
+                com.mnk.identipatia.audit.TechnicalActor.ANALYSIS_WORKER));
         StoredAnalysisResult stored = new StoredAnalysisResult();
         stored.setAnalysisId(id);
         stored.setSchemaVersion(json.path("schemaVersion").asText());
         stored.setResultJson(json);
         stored.setCreatedAt(now);
-        resultRepository.saveAndFlush(stored);
+        resultRepository.saveAndFlush(fixtures().processed(stored));
         return id;
     }
 

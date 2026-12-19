@@ -1,5 +1,11 @@
 package com.mnk.identipatia;
 
+import com.mnk.identipatia.provisioning.e.EIsolatedDatabase;
+import com.mnk.identipatia.provisioning.e.EV18Fixtures;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.junit.jupiter.api.AfterAll;
+
 import com.mnk.identipatia.dto.StandardUserRegistrationRequest;
 import com.mnk.identipatia.dto.LegalAcceptanceRequest;
 import com.mnk.identipatia.legal.repository.LegalDocumentHistoryRepository;
@@ -13,7 +19,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
@@ -21,9 +26,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.core.env.Environment;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
@@ -46,13 +48,21 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
-@Testcontainers
+@org.junit.jupiter.api.parallel.ResourceLock("IDENTIPAT_E_PORT")
 class IdentipatIaApplicationTests {
 
-    @Container
-    @ServiceConnection
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16")
-            .withDatabaseName("identipat_test");
+    private static EIsolatedDatabase database;
+
+    @DynamicPropertySource
+    static void provision(DynamicPropertyRegistry registry) throws Exception {
+        database = EIsolatedDatabase.open("application");
+        database.register(registry);
+    }
+
+    @AfterAll
+    static void closeDatabase() { if (database != null) database.close(); }
+
+    private EV18Fixtures fixtures() { return new EV18Fixtures(database); }
 
     @Autowired
     private UserService userService;
@@ -86,11 +96,11 @@ class IdentipatIaApplicationTests {
     }
 
     @Test
-    void flywayAppliesAllMigrationsToFreshTestcontainerAndHibernateValidates() {
+    void d4ProvisionedV18CatalogAndHistoryAreVisibleAndHibernateValidates() {
         Integer usersTableCount = jdbcTemplate.queryForObject("""
                 SELECT COUNT(*)
                 FROM information_schema.tables
-                WHERE table_schema = 'public' AND table_name = 'users'
+                WHERE table_schema = 'USR_IDENTIPAT_IA' AND table_name = 'TM_USUARIO'
                 """, Integer.class);
         Integer historyTableCount = jdbcTemplate.queryForObject("""
                 SELECT COUNT(*)
@@ -99,15 +109,15 @@ class IdentipatIaApplicationTests {
                 """, Integer.class);
         Integer sessionTableCount = jdbcTemplate.queryForObject("""
                 SELECT COUNT(*) FROM information_schema.tables
-                WHERE table_schema = 'public' AND table_name = 'standard_sessions'
+                WHERE table_schema = 'USR_IDENTIPAT_IA' AND table_name = 'TE_SESION_ESTANDAR'
                 """, Integer.class);
         Integer consentTableCount = jdbcTemplate.queryForObject("""
                 SELECT COUNT(*) FROM information_schema.tables
-                WHERE table_schema = 'public' AND table_name = 'consent_events'
+                WHERE table_schema = 'USR_IDENTIPAT_IA' AND table_name = 'TH_EVENTO_CONSENTIMIENTO'
                 """, Integer.class);
         Map<String, Object> migration = jdbcTemplate.queryForMap("""
                 SELECT installed_rank, version, description, type, success
-                FROM flyway_schema_history
+                FROM public.flyway_schema_history
                 WHERE version = '1'
                 """);
 
@@ -117,23 +127,23 @@ class IdentipatIaApplicationTests {
         assertEquals(1, consentTableCount);
         assertEquals(1, jdbcTemplate.queryForObject("""
                 SELECT COUNT(*) FROM information_schema.tables
-                WHERE table_schema = 'public' AND table_name = 'analyses'
+                WHERE table_schema = 'USR_IDENTIPAT_IA' AND table_name = 'TT_ANALISIS'
                 """, Integer.class));
         assertEquals(1, jdbcTemplate.queryForObject("""
                 SELECT COUNT(*) FROM information_schema.tables
-                WHERE table_schema = 'public' AND table_name = 'analysis_inputs'
+                WHERE table_schema = 'USR_IDENTIPAT_IA' AND table_name = 'TT_ENTRADA_ANALISIS'
                 """, Integer.class));
         assertEquals(1, jdbcTemplate.queryForObject("""
                 SELECT COUNT(*) FROM information_schema.tables
-                WHERE table_schema = 'public' AND table_name = 'analysis_pdf_documents'
+                WHERE table_schema = 'USR_IDENTIPAT_IA' AND table_name = 'TT_DOCUMENTO_PDF_ANALISIS'
                 """, Integer.class));
         assertEquals(1, jdbcTemplate.queryForObject("""
                 SELECT COUNT(*) FROM information_schema.tables
-                WHERE table_schema = 'public' AND table_name = 'ai_invocations'
+                WHERE table_schema = 'USR_IDENTIPAT_IA' AND table_name = 'TE_INVOCACION_IA'
                 """, Integer.class));
         assertEquals(1, jdbcTemplate.queryForObject("""
                 SELECT COUNT(*) FROM information_schema.tables
-                WHERE table_schema = 'public' AND table_name = 'analysis_results'
+                WHERE table_schema = 'USR_IDENTIPAT_IA' AND table_name = 'TT_RESULTADO_ANALISIS'
                 """, Integer.class));
         assertEquals(1, migration.get("installed_rank"));
         assertEquals("1", migration.get("version"));
@@ -141,49 +151,48 @@ class IdentipatIaApplicationTests {
         assertEquals("SQL", migration.get("type"));
         assertEquals(true, migration.get("success"));
         assertEquals(1, jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM flyway_schema_history WHERE version = '2' AND success", Integer.class));
+                "SELECT COUNT(*) FROM public.flyway_schema_history WHERE version = '2' AND success", Integer.class));
         assertEquals(1, jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM flyway_schema_history WHERE version = '3' AND success", Integer.class));
+                "SELECT COUNT(*) FROM public.flyway_schema_history WHERE version = '3' AND success", Integer.class));
         assertEquals(1, jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM flyway_schema_history WHERE version = '4' AND success", Integer.class));
+                "SELECT COUNT(*) FROM public.flyway_schema_history WHERE version = '4' AND success", Integer.class));
         assertEquals(1, jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM flyway_schema_history WHERE version = '5' AND success", Integer.class));
+                "SELECT COUNT(*) FROM public.flyway_schema_history WHERE version = '5' AND success", Integer.class));
         assertEquals(1, jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM report_disclaimers WHERE status = 'ACTIVE'", Integer.class));
+                "SELECT COUNT(*) FROM \"USR_IDENTIPAT_IA\".\"TG_AVISO_REPORTE\" WHERE \"VC_ESTADO\" = 'ACTIVE'", Integer.class));
         assertEquals(1, jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM information_schema.tables WHERE table_name = 'analysis_report_contexts'",
+                "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'USR_IDENTIPAT_IA' AND table_name = 'TT_CONTEXTO_REPORTE'",
                 Integer.class));
         assertEquals(0, jdbcTemplate.queryForObject("""
                 SELECT COUNT(*) FROM information_schema.columns
-                WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'phone'
+                WHERE table_schema = 'USR_IDENTIPAT_IA' AND table_name = 'TM_USUARIO' AND column_name = 'phone'
                 """, Integer.class));
         assertEquals(1, jdbcTemplate.queryForObject("""
                 SELECT COUNT(*) FROM information_schema.columns
-                WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'mobile_phone'
+                WHERE table_schema = 'USR_IDENTIPAT_IA' AND table_name = 'TM_USUARIO' AND column_name = 'VC_CELULAR'
                 """, Integer.class));
         assertEquals(1, jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM flyway_schema_history WHERE version = '13' AND success", Integer.class));
+                "SELECT COUNT(*) FROM public.flyway_schema_history WHERE version = '13' AND success", Integer.class));
         assertEquals(1, jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM flyway_schema_history WHERE version = '15' AND success", Integer.class));
+                "SELECT COUNT(*) FROM public.flyway_schema_history WHERE version = '15' AND success", Integer.class));
         assertEquals(1, jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM flyway_schema_history WHERE version = '17' AND success", Integer.class));
+                "SELECT COUNT(*) FROM public.flyway_schema_history WHERE version = '17' AND success", Integer.class));
+        assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM public.flyway_schema_history WHERE version = '18' AND success", Integer.class));
         assertEquals("validate", environment.getRequiredProperty("spring.jpa.hibernate.ddl-auto"));
         assertFalse(environment.getRequiredProperty("spring.flyway.baseline-on-migrate", Boolean.class));
     }
 
     @Test
-    void integrationDatasourceUsesDynamicTestcontainerPort() throws SQLException {
+    void integrationDatasourceUsesApprovedLocalTlsPort() throws SQLException {
         String jdbcUrl;
         try (Connection connection = dataSource.getConnection()) {
             jdbcUrl = connection.getMetaData().getURL();
         }
 
-        System.out.printf("TESTCONTAINERS_POSTGRES host=%s mappedPort=%d jdbcUrl=%s%n",
-                POSTGRES.getHost(), POSTGRES.getFirstMappedPort(), jdbcUrl);
-        assertTrue(POSTGRES.isRunning());
-        assertTrue(jdbcUrl.contains(POSTGRES.getHost()));
-        assertTrue(jdbcUrl.contains(":" + POSTGRES.getFirstMappedPort() + "/"));
-        assertFalse(jdbcUrl.contains("localhost:5433"));
+        assertTrue(jdbcUrl.contains(database.target().host()));
+        assertTrue(jdbcUrl.contains(":" + database.target().port() + "/"));
+        assertTrue(jdbcUrl.contains("sslmode=verify-full"));
     }
 
     @Test
@@ -352,7 +361,6 @@ class IdentipatIaApplicationTests {
     @Test
     @Transactional
     void standardRegistrationPersistsWithoutPassword() {
-        TestLegalDocumentFixture.ensureCurrent(legalDocumentRepository, legalDocumentHistoryRepository);
         String doi = "F03-" + UUID.randomUUID();
         StandardUserRegistrationRequest request = new StandardUserRegistrationRequest();
         request.setFirstName("Prueba");
@@ -365,7 +373,7 @@ class IdentipatIaApplicationTests {
         request.setEmail("f03-" + UUID.randomUUID() + "@example.com");
         request.setMobilePhone("912345678");
         request.setProfession("Prueba");
-        request.setLegalAcceptance(new LegalAcceptanceRequest(TestLegalDocumentFixture.HASH, true));
+        request.setLegalAcceptance(new LegalAcceptanceRequest(fixtures().currentLegalHash(), true));
 
         userService.registerStandard(request,
                 com.mnk.identipatia.audit.AuditContext.registration("127.0.0.1"));
@@ -383,10 +391,10 @@ class IdentipatIaApplicationTests {
         User first = minimalUser(doi);
         User duplicate = minimalUser(doi);
 
-        userRepository.saveAndFlush(first);
+        userRepository.saveAndFlush(fixtures().registered(first));
 
         assertThrows(DataIntegrityViolationException.class,
-                () -> userRepository.saveAndFlush(duplicate));
+                () -> userRepository.saveAndFlush(fixtures().registered(duplicate)));
     }
 
     private static User minimalUser(String doi) {

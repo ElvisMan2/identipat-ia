@@ -1,5 +1,11 @@
 package com.mnk.identipatia.analysis;
 
+import com.mnk.identipatia.provisioning.e.EIsolatedDatabase;
+import com.mnk.identipatia.provisioning.e.EV18Fixtures;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.junit.jupiter.api.AfterEach;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mnk.identipatia.ai.GenerativeAiProvider;
@@ -23,7 +29,6 @@ import com.mnk.identipatia.analysis.service.AnalysisPdfRetentionService;
 import com.mnk.identipatia.analysis.worker.AnalysisWorker;
 import com.mnk.identipatia.model.StandardSession;
 import com.mnk.identipatia.model.User;
-import com.mnk.identipatia.TestLegalDocumentFixture;
 import com.mnk.identipatia.legal.repository.LegalDocumentHistoryRepository;
 import com.mnk.identipatia.legal.repository.LegalDocumentRepository;
 import com.mnk.identipatia.legal.repository.UserTermsAcceptanceRepository;
@@ -45,7 +50,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -53,9 +57,6 @@ import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -86,16 +87,30 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 })
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
-@Testcontainers
+@org.junit.jupiter.api.parallel.ResourceLock("IDENTIPAT_E_PORT")
+@org.junit.jupiter.api.parallel.Execution(org.junit.jupiter.api.parallel.ExecutionMode.SAME_THREAD)
+@org.springframework.test.annotation.DirtiesContext(classMode = org.springframework.test.annotation.DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 class PdfAnalysisIntegrationTest {
     private static final byte[] VALID_PDF = "%PDF-valid".getBytes(StandardCharsets.US_ASCII);
     private static final String EXTRACTED_TEXT =
             "  Descripción técnica extraída del documento PDF para el análisis.  ";
 
-    @Container
-    @ServiceConnection
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16")
-            .withDatabaseName("identipat_pdf_analysis_test");
+    private static EIsolatedDatabase database;
+    private static final java.util.concurrent.atomic.AtomicInteger SCENARIO =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    @DynamicPropertySource
+    static void provision(DynamicPropertyRegistry registry) throws Exception {
+        database = EIsolatedDatabase.open("pdf_analysis_" + SCENARIO.incrementAndGet());
+        database.register(registry);
+    }
+
+    @AfterEach
+    void closeDatabase() {
+        if (database != null) { database.close(); database = null; }
+    }
+
+    private EV18Fixtures fixtures() { return new EV18Fixtures(database); }
 
     @Autowired MockMvc mockMvc;
     @Autowired ObjectMapper objectMapper;
@@ -122,18 +137,6 @@ class PdfAnalysisIntegrationTest {
 
     @BeforeEach
     void resetState() {
-        jdbcTemplate.update("DELETE FROM analysis_idempotency_keys");
-        reportContextRepository.deleteAll();
-        resultRepository.deleteAll();
-        invocationRepository.deleteAll();
-        pdfDocumentRepository.deleteAll();
-        inputRepository.deleteAll();
-        analysisRepository.deleteAll();
-        acceptanceRepository.deleteAll();
-        consentRepository.deleteAll();
-        sessionRepository.deleteAll();
-        userRepository.deleteAll();
-        TestLegalDocumentFixture.ensureCurrent(legalDocumentRepository, legalHistoryRepository);
         reset(provider, preprocessingClient, aiProperties);
         when(provider.providerId()).thenReturn("fake");
         when(provider.supportsAttachment("application/pdf")).thenReturn(true);
@@ -173,7 +176,7 @@ class PdfAnalysisIntegrationTest {
 
         assertThat(analysisRepository.count()).isEqualTo(1);
         assertThat(jdbcTemplate.queryForObject("""
-                SELECT COUNT(*) FROM analysis_idempotency_keys WHERE state = 'ACCEPTED'
+                SELECT COUNT(*) FROM "USR_IDENTIPAT_IA"."TE_IDEMPOTENCIA_ANALISIS" WHERE "VC_ESTADO" = 'ACCEPTED'
                 """, Integer.class)).isEqualTo(1);
         verify(preprocessingClient, org.mockito.Mockito.times(2)).inspectPdf(VALID_PDF);
     }
@@ -261,9 +264,11 @@ class PdfAnalysisIntegrationTest {
                 .isEqualTo(AnalysisStatus.ANALYZING);
         assertThat(pdfDocumentRepository.count()).isEqualTo(1);
         jdbcTemplate.update("""
-                UPDATE analyses SET next_attempt_at = clock_timestamp() - interval '1 second'
-                WHERE analysis_id = ?
-                """, analysisId);
+                UPDATE "USR_IDENTIPAT_IA"."TT_ANALISIS"
+                SET "DT_PROXIMO_INTENTO" = clock_timestamp() - interval '1 second',
+                    "VC_USR_UPD"=?, "DT_FECHA_UPD"=clock_timestamp(), "VC_HOST_UPD"=?
+                WHERE "UU_ID_ANALISIS" = ?
+                """, fixtures().admin().actor(), fixtures().admin().host(), analysisId);
 
         assertThat(worker.processOneSynchronously()).isTrue();
         assertThat(analysisRepository.findById(analysisId).orElseThrow().getStatus())
@@ -307,15 +312,18 @@ class PdfAnalysisIntegrationTest {
         UUID activeId = id(postPdf(browser(true), pdf(VALID_PDF, MediaType.APPLICATION_PDF_VALUE))
                 .andExpect(status().isAccepted()).andReturn());
         jdbcTemplate.update("""
-                UPDATE analyses
-                SET status = 'COMPLETED', completed_at = clock_timestamp() - interval '8 days',
-                    updated_at = clock_timestamp() - interval '8 days'
-                WHERE analysis_id = ?
-                """, terminalId);
+                UPDATE "USR_IDENTIPAT_IA"."TT_ANALISIS"
+                SET "VC_ESTADO" = 'COMPLETED', "DT_FECHA_COMPLETADO" = clock_timestamp() - interval '8 days',
+                    "DT_ULTIMO_CAMBIO" = clock_timestamp() - interval '8 days',
+                    "VC_USR_UPD" = ?, "DT_FECHA_UPD" = clock_timestamp(), "VC_HOST_UPD" = ?
+                WHERE "UU_ID_ANALISIS" = ?
+                """, fixtures().admin().actor(), fixtures().admin().host(), terminalId);
         jdbcTemplate.update("""
-                UPDATE analyses SET updated_at = clock_timestamp() - interval '8 days'
-                WHERE analysis_id = ?
-                """, activeId);
+                UPDATE "USR_IDENTIPAT_IA"."TT_ANALISIS"
+                SET "DT_ULTIMO_CAMBIO" = clock_timestamp() - interval '8 days',
+                    "VC_USR_UPD" = ?, "DT_FECHA_UPD" = clock_timestamp(), "VC_HOST_UPD" = ?
+                WHERE "UU_ID_ANALISIS" = ?
+                """, fixtures().admin().actor(), fixtures().admin().host(), activeId);
 
         assertThat(pdfRetentionService.deleteExpiredTerminalDocuments()).isEqualTo(1);
         assertThat(pdfDocumentRepository.findById(terminalId)).isEmpty();
@@ -326,7 +334,7 @@ class PdfAnalysisIntegrationTest {
     void newEffectivePeriodForSameHashRequiresReacceptanceBeforePdfPreprocessing() throws Exception {
         Browser browser = browser(true);
         UUID acceptanceA1 = acceptanceRepository.findAll().get(0).getAcceptanceId();
-        jdbcTemplate.update("update legal_document set updated_at = updated_at + interval '1 microsecond'");
+        fixtures().advanceLegalEffectivePeriodForScenario();
 
         postPdf(browser, pdf(VALID_PDF, MediaType.APPLICATION_PDF_VALUE))
                 .andExpect(status().isConflict())
@@ -483,7 +491,7 @@ class PdfAnalysisIntegrationTest {
         if (acceptConsent) {
             mockMvc.perform(post("/standard-session/consent").cookie(sessionCookie, csrf.cookie())
                             .header("X-XSRF-TOKEN", csrf.token()).contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"contentHash\":\"" + TestLegalDocumentFixture.HASH
+                            .content("{\"contentHash\":\"" + fixtures().currentLegalHash()
                                     + "\",\"decision\":\"ACCEPTED\"}"))
                     .andExpect(status().isOk());
         }
@@ -494,7 +502,7 @@ class PdfAnalysisIntegrationTest {
         mockMvc.perform(post("/standard-session/consent")
                         .cookie(browser.session(), browser.csrf().cookie())
                         .header("X-XSRF-TOKEN", browser.csrf().token()).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"contentHash\":\"" + TestLegalDocumentFixture.HASH
+                        .content("{\"contentHash\":\"" + fixtures().currentLegalHash()
                                 + "\",\"decision\":\"ACCEPTED\"}"))
                 .andExpect(status().isOk());
     }
@@ -506,7 +514,8 @@ class PdfAnalysisIntegrationTest {
         user.setUserType(type);
         user.setStatus(status);
         user.setPassword("unused-for-direct-jwt-test");
-        return userRepository.saveAndFlush(user);
+        return userRepository.saveAndFlush("STANDARD".equals(type)
+                ? fixtures().registered(user) : fixtures().inserted(user));
     }
 
     private Csrf csrf() throws Exception {

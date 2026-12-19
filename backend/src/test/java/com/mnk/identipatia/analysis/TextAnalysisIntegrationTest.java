@@ -1,5 +1,11 @@
 package com.mnk.identipatia.analysis;
 
+import com.mnk.identipatia.provisioning.e.EIsolatedDatabase;
+import com.mnk.identipatia.provisioning.e.EV18Fixtures;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.junit.jupiter.api.AfterEach;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mnk.identipatia.ai.GenerativeAiProvider;
@@ -23,7 +29,6 @@ import com.mnk.identipatia.analysis.worker.AnalysisClaimService;
 import com.mnk.identipatia.analysis.worker.AnalysisWorker;
 import com.mnk.identipatia.model.StandardSession;
 import com.mnk.identipatia.model.User;
-import com.mnk.identipatia.TestLegalDocumentFixture;
 import com.mnk.identipatia.legal.repository.LegalDocumentHistoryRepository;
 import com.mnk.identipatia.legal.repository.LegalDocumentRepository;
 import com.mnk.identipatia.legal.repository.UserTermsAcceptanceRepository;
@@ -43,7 +48,6 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.boot.test.mock.mockito.SpyBean;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -51,9 +55,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.Instant;
 import java.util.List;
@@ -88,13 +89,27 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 })
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
-@Testcontainers
+@org.junit.jupiter.api.parallel.ResourceLock("IDENTIPAT_E_PORT")
+@org.junit.jupiter.api.parallel.Execution(org.junit.jupiter.api.parallel.ExecutionMode.SAME_THREAD)
+@org.springframework.test.annotation.DirtiesContext(classMode = org.springframework.test.annotation.DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 class TextAnalysisIntegrationTest {
 
-    @Container
-    @ServiceConnection
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16")
-            .withDatabaseName("identipat_text_analysis_test");
+    private static EIsolatedDatabase database;
+    private static final java.util.concurrent.atomic.AtomicInteger SCENARIO =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    @DynamicPropertySource
+    static void provision(DynamicPropertyRegistry registry) throws Exception {
+        database = EIsolatedDatabase.open("text_analysis_" + SCENARIO.incrementAndGet());
+        database.register(registry);
+    }
+
+    @AfterEach
+    void closeDatabase() {
+        if (database != null) { database.close(); database = null; }
+    }
+
+    private EV18Fixtures fixtures() { return new EV18Fixtures(database); }
 
     @Autowired MockMvc mockMvc;
     @Autowired ObjectMapper objectMapper;
@@ -122,17 +137,6 @@ class TextAnalysisIntegrationTest {
 
     @BeforeEach
     void resetState() {
-        jdbcTemplate.update("DELETE FROM analysis_idempotency_keys");
-        reportContextRepository.deleteAll();
-        resultRepository.deleteAll();
-        invocationRepository.deleteAll();
-        inputRepository.deleteAll();
-        analysisRepository.deleteAll();
-        acceptanceRepository.deleteAll();
-        consentRepository.deleteAll();
-        sessionRepository.deleteAll();
-        userRepository.deleteAll();
-        TestLegalDocumentFixture.ensureCurrent(legalDocumentRepository, legalHistoryRepository);
         reset(provider);
         when(provider.providerId()).thenReturn("fake");
     }
@@ -157,7 +161,7 @@ class TextAnalysisIntegrationTest {
         assertThat(analysisRepository.count()).isEqualTo(1);
         assertThat(inputRepository.count()).isEqualTo(1);
         assertThat(jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM analysis_idempotency_keys WHERE state = 'ACCEPTED'",
+                "SELECT COUNT(*) FROM \"USR_IDENTIPAT_IA\".\"TE_IDEMPOTENCIA_ANALISIS\" WHERE \"VC_ESTADO\" = 'ACCEPTED'",
                 Integer.class)).isEqualTo(1);
 
         postAnalysis(browser,
@@ -177,7 +181,7 @@ class TextAnalysisIntegrationTest {
 
         assertThat(analysisRepository.count()).isZero();
         assertThat(jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM analysis_idempotency_keys", Integer.class)).isZero();
+                "SELECT COUNT(*) FROM \"USR_IDENTIPAT_IA\".\"TE_IDEMPOTENCIA_ANALISIS\"", Integer.class)).isZero();
     }
 
     @Test
@@ -322,7 +326,7 @@ class TextAnalysisIntegrationTest {
     void newEffectivePeriodForSameHashRequiresReacceptanceBeforeTextAnalysis() throws Exception {
         Browser browser = acceptedBrowser();
         UUID acceptanceA1 = acceptanceRepository.findAll().get(0).getAcceptanceId();
-        jdbcTemplate.update("update legal_document set updated_at = updated_at + interval '1 microsecond'");
+        fixtures().advanceLegalEffectivePeriodForScenario();
 
         postAnalysis(browser, "Descripción suficientemente extensa para comprobar la nueva vigencia.")
                 .andExpect(status().isConflict())
@@ -419,7 +423,7 @@ class TextAnalysisIntegrationTest {
         assertThat(id(isolated)).isNotEqualTo(id(first));
         assertThat(analysisRepository.count()).isEqualTo(2);
         assertThat(jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM analysis_idempotency_keys WHERE state = 'ACCEPTED'",
+                "SELECT COUNT(*) FROM \"USR_IDENTIPAT_IA\".\"TE_IDEMPOTENCIA_ANALISIS\" WHERE \"VC_ESTADO\" = 'ACCEPTED'",
                 Integer.class)).isEqualTo(2);
     }
 
@@ -508,29 +512,32 @@ class TextAnalysisIntegrationTest {
         User admin = user("ADMIN", "A");
         UUID bothNull = UUID.randomUUID();
         jdbcTemplate.update("""
-                INSERT INTO analyses
-                    (analysis_id, user_id, session_id, consent_event_id, input_type, status, created_at, updated_at)
-                VALUES (?, ?, NULL, NULL, 'TEXT', 'RECEIVED', now(), now())
-                """, bothNull, admin.getUserId());
+                INSERT INTO "USR_IDENTIPAT_IA"."TT_ANALISIS"
+                    ("UU_ID_ANALISIS", "NU_ID_USUARIO", "UU_ID_SESION", "UU_ID_EVENTO_CONSENTIMIENTO", "VC_TIPO_ENTRADA", "VC_ESTADO", "DT_FECHA_INS", "DT_ULTIMO_CAMBIO", "VC_USR_INS", "VC_HOST_INS")
+                VALUES (?, ?, NULL, NULL, 'TEXT', 'RECEIVED', now(), now(), ?, ?)
+                """, bothNull, admin.getUserId(), fixtures().admin().actor(), fixtures().admin().host());
         assertThat(analysisRepository.findById(bothNull)).isPresent();
 
         assertThatThrownBy(() -> jdbcTemplate.update("""
-                INSERT INTO analyses
-                    (analysis_id, user_id, session_id, consent_event_id, input_type, status, created_at, updated_at)
-                VALUES (?, ?, ?, NULL, 'TEXT', 'RECEIVED', now(), now())
-                """, UUID.randomUUID(), admin.getUserId(), UUID.randomUUID()))
+                INSERT INTO "USR_IDENTIPAT_IA"."TT_ANALISIS"
+                    ("UU_ID_ANALISIS", "NU_ID_USUARIO", "UU_ID_SESION", "UU_ID_EVENTO_CONSENTIMIENTO", "VC_TIPO_ENTRADA", "VC_ESTADO", "DT_FECHA_INS", "DT_ULTIMO_CAMBIO", "VC_USR_INS", "VC_HOST_INS")
+                VALUES (?, ?, ?, NULL, 'TEXT', 'RECEIVED', now(), now(), ?, ?)
+                """, UUID.randomUUID(), admin.getUserId(), UUID.randomUUID(),
+                fixtures().admin().actor(), fixtures().admin().host()))
                 .isInstanceOf(DataIntegrityViolationException.class);
         assertThatThrownBy(() -> jdbcTemplate.update("""
-                INSERT INTO analyses
-                    (analysis_id, user_id, session_id, consent_event_id, input_type, status, created_at, updated_at)
-                VALUES (?, ?, NULL, ?, 'TEXT', 'RECEIVED', now(), now())
-                """, UUID.randomUUID(), admin.getUserId(), UUID.randomUUID()))
+                INSERT INTO "USR_IDENTIPAT_IA"."TT_ANALISIS"
+                    ("UU_ID_ANALISIS", "NU_ID_USUARIO", "UU_ID_SESION", "UU_ID_EVENTO_CONSENTIMIENTO", "VC_TIPO_ENTRADA", "VC_ESTADO", "DT_FECHA_INS", "DT_ULTIMO_CAMBIO", "VC_USR_INS", "VC_HOST_INS")
+                VALUES (?, ?, NULL, ?, 'TEXT', 'RECEIVED', now(), now(), ?, ?)
+                """, UUID.randomUUID(), admin.getUserId(), UUID.randomUUID(),
+                fixtures().admin().actor(), fixtures().admin().host()))
                 .isInstanceOf(DataIntegrityViolationException.class);
         assertThatThrownBy(() -> jdbcTemplate.update("""
-                INSERT INTO analyses
-                    (analysis_id, user_id, session_id, consent_event_id, input_type, status, created_at, updated_at)
-                VALUES (?, ?, ?, ?, 'TEXT', 'RECEIVED', now(), now())
-                """, UUID.randomUUID(), admin.getUserId(), UUID.randomUUID(), UUID.randomUUID()))
+                INSERT INTO "USR_IDENTIPAT_IA"."TT_ANALISIS"
+                    ("UU_ID_ANALISIS", "NU_ID_USUARIO", "UU_ID_SESION", "UU_ID_EVENTO_CONSENTIMIENTO", "VC_TIPO_ENTRADA", "VC_ESTADO", "DT_FECHA_INS", "DT_ULTIMO_CAMBIO", "VC_USR_INS", "VC_HOST_INS")
+                VALUES (?, ?, ?, ?, 'TEXT', 'RECEIVED', now(), now(), ?, ?)
+                """, UUID.randomUUID(), admin.getUserId(), UUID.randomUUID(), UUID.randomUUID(),
+                fixtures().admin().actor(), fixtures().admin().host()))
                 .isInstanceOf(DataIntegrityViolationException.class);
 
         Browser standard = acceptedBrowser();
@@ -590,7 +597,7 @@ class TextAnalysisIntegrationTest {
 
         StandardSession session = sessionRepository.findById(owner.sessionId()).orElseThrow();
         session.setExpiresAt(session.getCreatedAt().plusMillis(1));
-        sessionRepository.saveAndFlush(session);
+        sessionRepository.saveAndFlush(fixtures().updated(session));
         getAnalysis(owner, analysisId).andExpect(status().isUnauthorized());
     }
 
@@ -604,7 +611,7 @@ class TextAnalysisIntegrationTest {
         analysis.setStatus(AnalysisStatus.COMPLETED);
         analysis.setCompletedAt(completedAt);
         analysis.setUpdatedAt(completedAt);
-        analysisRepository.saveAndFlush(analysis);
+        analysisRepository.saveAndFlush(fixtures().updated(analysis));
 
         StoredAnalysisResult historical = new StoredAnalysisResult();
         historical.setAnalysisId(analysisId);
@@ -620,7 +627,7 @@ class TextAnalysisIntegrationTest {
                 }
                 """));
         historical.setCreatedAt(completedAt);
-        resultRepository.saveAndFlush(historical);
+        resultRepository.saveAndFlush(fixtures().processed(historical));
 
         getAnalysis(browser, analysisId)
                 .andExpect(status().isOk())
@@ -739,7 +746,7 @@ class TextAnalysisIntegrationTest {
 
         Analysis stale = analysisRepository.findById(analysisId).orElseThrow();
         stale.setLeaseUntil(Instant.now().minusSeconds(1));
-        analysisRepository.saveAndFlush(stale);
+        analysisRepository.saveAndFlush(fixtures().updated(stale));
         when(provider.generate(any())).thenReturn(successResponse());
 
         assertThat(worker.processOneSynchronously()).isTrue();
@@ -773,7 +780,7 @@ class TextAnalysisIntegrationTest {
         Instant startedAt = claimed.getStartedAt();
         assertThat(claimed.getLeaseOwner()).isIn("worker-a", "worker-b");
         claimed.setLeaseUntil(Instant.now().minusSeconds(1));
-        analysisRepository.saveAndFlush(claimed);
+        analysisRepository.saveAndFlush(fixtures().updated(claimed));
         assertThat(claimService.claimNext("worker-c")).contains(analysisId);
         assertThat(analysisRepository.findById(analysisId).orElseThrow().getStartedAt()).isEqualTo(startedAt);
     }
@@ -844,7 +851,8 @@ class TextAnalysisIntegrationTest {
         user.setUserType(type);
         user.setStatus(status);
         user.setPassword("unused-for-direct-jwt-test");
-        return userRepository.saveAndFlush(user);
+        return userRepository.saveAndFlush("STANDARD".equals(type)
+                ? fixtures().registered(user) : fixtures().inserted(user));
     }
 
     private org.springframework.test.web.servlet.ResultActions postAdminAnalysis(String token, String description)
@@ -876,7 +884,7 @@ class TextAnalysisIntegrationTest {
         user.setDoiType("DNI");
         user.setUserType("STANDARD");
         user.setStatus("A");
-        userRepository.saveAndFlush(user);
+        userRepository.saveAndFlush(fixtures().registered(user));
         Csrf csrf = csrf();
         MvcResult sessionResult = mockMvc.perform(post("/standard-sessions")
                         .cookie(csrf.cookie()).header("X-XSRF-TOKEN", csrf.token())
@@ -889,7 +897,7 @@ class TextAnalysisIntegrationTest {
         if (acceptConsent) {
             mockMvc.perform(post("/standard-session/consent").cookie(sessionCookie, csrf.cookie())
                             .header("X-XSRF-TOKEN", csrf.token()).contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"contentHash\":\"" + TestLegalDocumentFixture.HASH
+                            .content("{\"contentHash\":\"" + fixtures().currentLegalHash()
                                     + "\",\"decision\":\"ACCEPTED\"}"))
                     .andExpect(status().isOk());
         }
@@ -900,7 +908,7 @@ class TextAnalysisIntegrationTest {
         mockMvc.perform(post("/standard-session/consent")
                         .cookie(browser.session(), browser.csrf().cookie())
                         .header("X-XSRF-TOKEN", browser.csrf().token()).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"contentHash\":\"" + TestLegalDocumentFixture.HASH
+                        .content("{\"contentHash\":\"" + fixtures().currentLegalHash()
                                 + "\",\"decision\":\"ACCEPTED\"}"))
                 .andExpect(status().isOk());
     }

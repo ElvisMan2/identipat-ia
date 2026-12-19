@@ -1,5 +1,11 @@
 package com.mnk.identipatia.analysis;
 
+import com.mnk.identipatia.provisioning.e.EIsolatedDatabase;
+import com.mnk.identipatia.provisioning.e.EV18Fixtures;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.junit.jupiter.api.AfterEach;
+
 import com.mnk.identipatia.ai.GenerativeAiProvider;
 import com.mnk.identipatia.analysis.service.ImagePreparationPort;
 import com.mnk.identipatia.model.User;
@@ -10,15 +16,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.http.HttpHeaders;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.util.UUID;
 
@@ -40,12 +42,26 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 })
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
-@Testcontainers
+@org.junit.jupiter.api.parallel.ResourceLock("IDENTIPAT_E_PORT")
+@org.junit.jupiter.api.parallel.Execution(org.junit.jupiter.api.parallel.ExecutionMode.SAME_THREAD)
+@org.springframework.test.annotation.DirtiesContext(classMode = org.springframework.test.annotation.DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 class ImageAnalysisDisabledIntegrationTest {
-    @Container
-    @ServiceConnection
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16")
-            .withDatabaseName("identipat_image_disabled_test");
+    private static EIsolatedDatabase database;
+    private static final java.util.concurrent.atomic.AtomicInteger SCENARIO =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    @DynamicPropertySource
+    static void provision(DynamicPropertyRegistry registry) throws Exception {
+        database = EIsolatedDatabase.open("image_disabled_" + SCENARIO.incrementAndGet());
+        database.register(registry);
+    }
+
+    @AfterEach
+    void closeDatabase() {
+        if (database != null) { database.close(); database = null; }
+    }
+
+    private EV18Fixtures fixtures() { return new EV18Fixtures(database); }
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
@@ -63,18 +79,21 @@ class ImageAnalysisDisabledIntegrationTest {
         admin.setUserType("ADMIN");
         admin.setStatus("A");
         admin.setPassword("unused-test-password");
-        users.saveAndFlush(admin);
+        users.saveAndFlush(fixtures().inserted(admin));
 
         // A preexisting analysis/input makes the delta assertion independent of empty tables.
         UUID previousId = UUID.randomUUID();
         jdbc.update("""
-                INSERT INTO analyses (analysis_id, user_id, input_type, status, created_at, updated_at)
-                VALUES (?, ?, 'TEXT', 'RECEIVED', now(), now())
-                """, previousId, admin.getUserId());
+                INSERT INTO "USR_IDENTIPAT_IA"."TT_ANALISIS"
+                ("UU_ID_ANALISIS", "NU_ID_USUARIO", "VC_TIPO_ENTRADA", "VC_ESTADO",
+                 "DT_FECHA_INS", "DT_ULTIMO_CAMBIO", "VC_USR_INS", "VC_HOST_INS")
+                VALUES (?, ?, 'TEXT', 'RECEIVED', now(), now(), ?, ?)
+                """, previousId, admin.getUserId(), fixtures().admin().actor(), fixtures().admin().host());
         jdbc.update("""
-                INSERT INTO analysis_inputs (analysis_id, source_metadata, created_at)
-                VALUES (?, '{}'::jsonb, now())
-                """, previousId);
+                INSERT INTO "USR_IDENTIPAT_IA"."TT_ENTRADA_ANALISIS"
+                ("UU_ID_ANALISIS", "JS_METADATA_ORIGEN", "DT_FECHA_INS", "VC_USR_INS", "VC_HOST_INS")
+                VALUES (?, '{}'::jsonb, now(), ?, ?)
+                """, previousId, fixtures().admin().actor(), fixtures().admin().host());
         Counts before = counts();
         reset(provider, preparation);
 
@@ -91,14 +110,16 @@ class ImageAnalysisDisabledIntegrationTest {
     }
 
     private Counts counts() {
-        return new Counts(count("analyses"), count("analysis_inputs"),
-                count("analysis_image_documents"), count("analysis_admissions"),
-                count("analysis_idempotency_keys"));
+        return new Counts(count("TT_ANALISIS"), count("TT_ENTRADA_ANALISIS"),
+                count("TT_DOCUMENTO_IMAGEN_ANALISIS"), count("TT_ADMISION_ANALISIS"),
+                count("TE_IDEMPOTENCIA_ANALISIS"));
     }
 
     private long count(String table) {
-        // Names are literals chosen above, never request data.
-        return jdbc.queryForObject("SELECT COUNT(*) FROM " + table, Long.class);
+        if (!java.util.Set.of("TT_ANALISIS", "TT_ENTRADA_ANALISIS", "TT_DOCUMENTO_IMAGEN_ANALISIS",
+                "TT_ADMISION_ANALISIS", "TE_IDEMPOTENCIA_ANALISIS").contains(table))
+            throw new IllegalArgumentException("Unexpected fixture table");
+        return jdbc.queryForObject("SELECT COUNT(*) FROM \"USR_IDENTIPAT_IA\".\"" + table + "\"", Long.class);
     }
 
     private record Counts(long analyses, long inputs, long images, long admissions, long idempotency) {

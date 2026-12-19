@@ -1,8 +1,13 @@
 package com.mnk.identipatia.analysis;
 
+import com.mnk.identipatia.provisioning.e.EIsolatedDatabase;
+import com.mnk.identipatia.provisioning.e.EV18Fixtures;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.junit.jupiter.api.AfterEach;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.mnk.identipatia.TestLegalDocumentFixture;
 import com.mnk.identipatia.ai.GenerativeAiProvider;
 import com.mnk.identipatia.analysis.model.AnalysisInputType;
 import com.mnk.identipatia.analysis.repository.AnalysisInputRepository;
@@ -24,7 +29,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -32,9 +36,6 @@ import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
@@ -72,7 +73,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 })
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
-@Testcontainers
+@org.junit.jupiter.api.parallel.ResourceLock("IDENTIPAT_E_PORT")
+@org.junit.jupiter.api.parallel.Execution(org.junit.jupiter.api.parallel.ExecutionMode.SAME_THREAD)
+@org.springframework.test.annotation.DirtiesContext(classMode = org.springframework.test.annotation.DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 class AnalysisAdmissionHttpIntegrationTest {
 
     private static final byte[] PDF = "%PDF-test-content".getBytes(StandardCharsets.US_ASCII);
@@ -80,10 +83,22 @@ class AnalysisAdmissionHttpIntegrationTest {
     private static final String PDF_TEXT = "Descripción técnica extraída de un documento PDF válido.";
     private static final String AUDIO_TEXT = "Descripción técnica transcrita desde un audio válido.";
 
-    @Container
-    @ServiceConnection
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16")
-            .withDatabaseName("identipat_admission_http_test");
+    private static EIsolatedDatabase database;
+    private static final java.util.concurrent.atomic.AtomicInteger SCENARIO =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    @DynamicPropertySource
+    static void provision(DynamicPropertyRegistry registry) throws Exception {
+        database = EIsolatedDatabase.open("admission_http_" + SCENARIO.incrementAndGet());
+        database.register(registry);
+    }
+
+    @AfterEach
+    void closeDatabase() {
+        if (database != null) { database.close(); database = null; }
+    }
+
+    private EV18Fixtures fixtures() { return new EV18Fixtures(database); }
 
     @Autowired MockMvc mockMvc;
     @Autowired ObjectMapper objectMapper;
@@ -101,15 +116,6 @@ class AnalysisAdmissionHttpIntegrationTest {
 
     @BeforeEach
     void resetState() {
-        jdbc.update("DELETE FROM analysis_admissions");
-        jdbc.update("DELETE FROM analysis_pdf_documents");
-        jdbc.update("DELETE FROM analysis_inputs");
-        jdbc.update("DELETE FROM analyses");
-        jdbc.update("DELETE FROM user_terms_acceptances");
-        jdbc.update("DELETE FROM consent_events");
-        jdbc.update("DELETE FROM standard_sessions");
-        jdbc.update("DELETE FROM users");
-        TestLegalDocumentFixture.ensureCurrent(legalDocumentRepository, legalHistoryRepository);
         reset(provider, preprocessingClient);
         when(provider.providerId()).thenReturn("fake");
         when(provider.supportsAttachment("application/pdf")).thenReturn(true);
@@ -132,9 +138,9 @@ class AnalysisAdmissionHttpIntegrationTest {
         assertThat(analysisRepository.findById(analysisId)).isPresent();
         assertThat(inputRepository.findById(analysisId)).isPresent();
         assertThat(jdbc.queryForObject("""
-                SELECT COUNT(*) FROM analysis_admissions
-                WHERE analysis_id = ? AND user_id = ? AND input_type = 'TEXT'
-                  AND actor_mode = 'STANDARD_SESSION' AND state = 'ACCEPTED'
+                SELECT COUNT(*) FROM "USR_IDENTIPAT_IA"."TT_ADMISION_ANALISIS"
+                WHERE "UU_ID_ANALISIS" = ? AND "NU_ID_USUARIO" = ? AND "VC_TIPO_ENTRADA" = 'TEXT'
+                  AND "VC_MODO_ACTOR" = 'STANDARD_SESSION' AND "VC_ESTADO" = 'ACCEPTED'
                 """, Integer.class, analysisId, browser.userId())).isEqualTo(1);
         verify(provider, never()).generate(any());
     }
@@ -182,8 +188,8 @@ class AnalysisAdmissionHttpIntegrationTest {
                 .andExpect(jsonPath("$.code").value("ANALYSIS_CAPACITY_EXCEEDED"));
 
         assertThat(jdbc.queryForObject("""
-                SELECT COUNT(*) FROM analysis_admissions
-                WHERE user_id = ? AND actor_mode = 'ADMIN_JWT' AND state = 'ACCEPTED'
+                SELECT COUNT(*) FROM "USR_IDENTIPAT_IA"."TT_ADMISION_ANALISIS"
+                WHERE "NU_ID_USUARIO" = ? AND "VC_MODO_ACTOR" = 'ADMIN_JWT' AND "VC_ESTADO" = 'ACCEPTED'
                 """, Integer.class, admin.getUserId())).isEqualTo(2);
     }
 
@@ -241,7 +247,7 @@ class AnalysisAdmissionHttpIntegrationTest {
                         .cookie(sessionCookie, csrf.cookie())
                         .header("X-XSRF-TOKEN", csrf.token())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"contentHash\":\"" + TestLegalDocumentFixture.HASH
+                        .content("{\"contentHash\":\"" + fixtures().currentLegalHash()
                                 + "\",\"decision\":\"ACCEPTED\"}"))
                 .andExpect(status().isOk());
         return new Browser(sessionCookie, csrf, session.getSessionId(), user.getUserId());
@@ -254,7 +260,8 @@ class AnalysisAdmissionHttpIntegrationTest {
         user.setUserType(type);
         user.setStatus("A");
         user.setPassword("unused-test-password");
-        return userRepository.saveAndFlush(user);
+        return userRepository.saveAndFlush("STANDARD".equals(type)
+                ? fixtures().registered(user) : fixtures().inserted(user));
     }
 
     private Csrf csrf() throws Exception {
@@ -286,8 +293,8 @@ class AnalysisAdmissionHttpIntegrationTest {
                 .extracting(com.mnk.identipatia.analysis.model.Analysis::getInputType).isEqualTo(type);
         assertThat(inputRepository.findById(analysisId)).isPresent();
         assertThat(jdbc.queryForObject("""
-                SELECT COUNT(*) FROM analysis_admissions
-                WHERE analysis_id = ? AND input_type = ? AND state = 'ACCEPTED'
+                SELECT COUNT(*) FROM "USR_IDENTIPAT_IA"."TT_ADMISION_ANALISIS"
+                WHERE "UU_ID_ANALISIS" = ? AND "VC_TIPO_ENTRADA" = ? AND "VC_ESTADO" = 'ACCEPTED'
                 """, Integer.class, analysisId, type.name())).isEqualTo(1);
     }
 

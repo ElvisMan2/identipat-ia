@@ -1,5 +1,11 @@
 package com.mnk.identipatia.analysis;
 
+import com.mnk.identipatia.provisioning.e.EIsolatedDatabase;
+import com.mnk.identipatia.provisioning.e.EV18Fixtures;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.junit.jupiter.api.AfterEach;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mnk.identipatia.ai.GenerativeAiProvider;
@@ -18,7 +24,6 @@ import com.mnk.identipatia.analysis.repository.StoredAnalysisResultRepository;
 import com.mnk.identipatia.analysis.worker.AnalysisWorker;
 import com.mnk.identipatia.model.StandardSession;
 import com.mnk.identipatia.model.User;
-import com.mnk.identipatia.TestLegalDocumentFixture;
 import com.mnk.identipatia.legal.repository.LegalDocumentHistoryRepository;
 import com.mnk.identipatia.legal.repository.LegalDocumentRepository;
 import com.mnk.identipatia.legal.repository.UserTermsAcceptanceRepository;
@@ -40,7 +45,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -48,9 +52,6 @@ import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -83,16 +84,30 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 })
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
-@Testcontainers
+@org.junit.jupiter.api.parallel.ResourceLock("IDENTIPAT_E_PORT")
+@org.junit.jupiter.api.parallel.Execution(org.junit.jupiter.api.parallel.ExecutionMode.SAME_THREAD)
+@org.springframework.test.annotation.DirtiesContext(classMode = org.springframework.test.annotation.DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 class AudioAnalysisIntegrationTest {
     private static final byte[] VALID_AUDIO = "audio-data".getBytes(StandardCharsets.US_ASCII);
     private static final String TRANSCRIPT =
             "  Sistema de riego inteligente con sensores y válvulas independientes.  ";
 
-    @Container
-    @ServiceConnection
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16")
-            .withDatabaseName("identipat_audio_analysis_test");
+    private static EIsolatedDatabase database;
+    private static final java.util.concurrent.atomic.AtomicInteger SCENARIO =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    @DynamicPropertySource
+    static void provision(DynamicPropertyRegistry registry) throws Exception {
+        database = EIsolatedDatabase.open("audio_analysis_" + SCENARIO.incrementAndGet());
+        database.register(registry);
+    }
+
+    @AfterEach
+    void closeDatabase() {
+        if (database != null) { database.close(); database = null; }
+    }
+
+    private EV18Fixtures fixtures() { return new EV18Fixtures(database); }
 
     @Autowired MockMvc mockMvc;
     @Autowired ObjectMapper objectMapper;
@@ -117,17 +132,6 @@ class AudioAnalysisIntegrationTest {
 
     @BeforeEach
     void resetState() {
-        jdbcTemplate.update("DELETE FROM analysis_idempotency_keys");
-        reportContextRepository.deleteAll();
-        resultRepository.deleteAll();
-        invocationRepository.deleteAll();
-        inputRepository.deleteAll();
-        analysisRepository.deleteAll();
-        acceptanceRepository.deleteAll();
-        consentRepository.deleteAll();
-        sessionRepository.deleteAll();
-        userRepository.deleteAll();
-        TestLegalDocumentFixture.ensureCurrent(legalDocumentRepository, legalHistoryRepository);
         reset(provider, preprocessingClient, aiProperties);
         when(provider.providerId()).thenReturn("fake");
         when(aiProperties.enabled()).thenReturn(true);
@@ -166,7 +170,7 @@ class AudioAnalysisIntegrationTest {
 
         assertThat(analysisRepository.count()).isEqualTo(1);
         assertThat(jdbcTemplate.queryForObject("""
-                SELECT COUNT(*) FROM analysis_idempotency_keys WHERE state = 'ACCEPTED'
+                SELECT COUNT(*) FROM "USR_IDENTIPAT_IA"."TE_IDEMPOTENCIA_ANALISIS" WHERE "VC_ESTADO" = 'ACCEPTED'
                 """, Integer.class)).isEqualTo(1);
         verify(preprocessingClient, org.mockito.Mockito.times(2))
                 .transcribeAudio(VALID_AUDIO, "audio/webm");
@@ -189,6 +193,16 @@ class AudioAnalysisIntegrationTest {
         Analysis analysis = analysisRepository.findById(analysisId).orElseThrow();
         AnalysisInput input = inputRepository.findById(analysisId).orElseThrow();
         assertThat(analysis.getInputType()).isEqualTo(AnalysisInputType.AUDIO);
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM "USR_IDENTIPAT_IA"."TT_ANALISIS"
+                WHERE "UU_ID_ANALISIS"=? AND "VC_TIPO_ENTRADA"='AUDIO'
+                  AND "VC_ESTADO"='RECEIVED' AND "VC_USR_INS" IS NOT NULL
+                """, Integer.class, analysisId)).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM "USR_IDENTIPAT_IA"."TT_ENTRADA_ANALISIS"
+                WHERE "UU_ID_ANALISIS"=? AND "CL_TEXTO_ORIGINAL"=?
+                  AND "JS_METADATA_ORIGEN"->>'mediaType'='video/mp4'
+                """, Integer.class, analysisId, TRANSCRIPT)).isEqualTo(1);
         assertThat(analysis.getConsentEventId()).isNull();
         assertThat(analysis.getTermsAcceptanceId()).isNotNull();
         assertThat(input.getOriginalText()).isEqualTo(TRANSCRIPT);
@@ -222,7 +236,7 @@ class AudioAnalysisIntegrationTest {
     void newEffectivePeriodForSameHashRequiresReacceptanceBeforeAudioTranscription() throws Exception {
         Browser browser = browser(true);
         UUID acceptanceA1 = acceptanceRepository.findAll().get(0).getAcceptanceId();
-        jdbcTemplate.update("update legal_document set updated_at = updated_at + interval '1 microsecond'");
+        fixtures().advanceLegalEffectivePeriodForScenario();
 
         postAudio(browser, audio(VALID_AUDIO, "audio/wav"))
                 .andExpect(status().isConflict())
@@ -418,7 +432,7 @@ class AudioAnalysisIntegrationTest {
         if (acceptConsent) {
             mockMvc.perform(post("/standard-session/consent").cookie(sessionCookie, csrf.cookie())
                             .header("X-XSRF-TOKEN", csrf.token()).contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"contentHash\":\"" + TestLegalDocumentFixture.HASH
+                            .content("{\"contentHash\":\"" + fixtures().currentLegalHash()
                                     + "\",\"decision\":\"ACCEPTED\"}"))
                     .andExpect(status().isOk());
         }
@@ -429,7 +443,7 @@ class AudioAnalysisIntegrationTest {
         mockMvc.perform(post("/standard-session/consent")
                         .cookie(browser.session(), browser.csrf().cookie())
                         .header("X-XSRF-TOKEN", browser.csrf().token()).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"contentHash\":\"" + TestLegalDocumentFixture.HASH
+                        .content("{\"contentHash\":\"" + fixtures().currentLegalHash()
                                 + "\",\"decision\":\"ACCEPTED\"}"))
                 .andExpect(status().isOk());
     }
@@ -441,7 +455,8 @@ class AudioAnalysisIntegrationTest {
         user.setUserType(type);
         user.setStatus(status);
         user.setPassword("unused-for-direct-jwt-test");
-        return userRepository.saveAndFlush(user);
+        return userRepository.saveAndFlush("STANDARD".equals(type)
+                ? fixtures().registered(user) : fixtures().inserted(user));
     }
 
     private Csrf csrf() throws Exception {

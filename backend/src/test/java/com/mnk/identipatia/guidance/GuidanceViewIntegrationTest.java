@@ -1,5 +1,11 @@
 package com.mnk.identipatia.guidance;
 
+import com.mnk.identipatia.provisioning.e.EIsolatedDatabase;
+import com.mnk.identipatia.provisioning.e.EV18Fixtures;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.junit.jupiter.api.AfterEach;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mnk.identipatia.analysis.model.Analysis;
@@ -13,7 +19,6 @@ import com.mnk.identipatia.guidance.dto.ProtectionGuideCreateRequest;
 import com.mnk.identipatia.guidance.repository.GuidanceViewRepository;
 import com.mnk.identipatia.guidance.repository.ProtectionGuideRepository;
 import com.mnk.identipatia.guidance.service.ProtectionGuideService;
-import com.mnk.identipatia.TestLegalDocumentFixture;
 import com.mnk.identipatia.legal.model.UserTermsAcceptance;
 import com.mnk.identipatia.legal.repository.LegalDocumentHistoryRepository;
 import com.mnk.identipatia.legal.repository.LegalDocumentRepository;
@@ -25,12 +30,10 @@ import com.mnk.identipatia.repository.StandardSessionRepository;
 import com.mnk.identipatia.repository.UserRepository;
 import com.mnk.identipatia.service.JwtService;
 import jakarta.servlet.http.Cookie;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -39,9 +42,6 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.Instant;
 import java.util.List;
@@ -58,12 +58,26 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
-@Testcontainers
+@org.junit.jupiter.api.parallel.ResourceLock("IDENTIPAT_E_PORT")
+@org.junit.jupiter.api.parallel.Execution(org.junit.jupiter.api.parallel.ExecutionMode.SAME_THREAD)
+@org.springframework.test.annotation.DirtiesContext(classMode = org.springframework.test.annotation.DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 class GuidanceViewIntegrationTest {
-    @Container
-    @ServiceConnection
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16")
-            .withDatabaseName("identipat_guidance_view_test");
+    private static EIsolatedDatabase database;
+    private static final java.util.concurrent.atomic.AtomicInteger SCENARIO =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    @DynamicPropertySource
+    static void provision(DynamicPropertyRegistry registry) throws Exception {
+        database = EIsolatedDatabase.open("guidance_view_" + SCENARIO.incrementAndGet());
+        database.register(registry);
+    }
+
+    @AfterEach
+    void closeDatabase() {
+        if (database != null) { database.close(); database = null; }
+    }
+
+    private EV18Fixtures fixtures() { return new EV18Fixtures(database); }
 
     @Autowired MockMvc mockMvc;
     @Autowired ObjectMapper objectMapper;
@@ -81,48 +95,22 @@ class GuidanceViewIntegrationTest {
     @Autowired ProtectionGuideService guideService;
     @Autowired JwtService jwtService;
 
-    @BeforeEach
-    void resetDatabase() {
-        viewRepository.deleteAll();
-        jdbc.update("delete from analysis_report_contexts");
-        resultRepository.deleteAll();
-        jdbc.update("delete from ai_invocations");
-        jdbc.update("delete from analysis_inputs");
-        analysisRepository.deleteAll();
-        acceptanceRepository.deleteAll();
-        consentRepository.deleteAll();
-        sessionRepository.deleteAll();
-        jdbc.update("delete from protection_guides where created_source='ADMIN'");
-        jdbc.update("""
-                delete from protection_guides
-                where guide_id in ('00000000-0000-0000-0000-000000000201',
-                    '00000000-0000-0000-0000-000000000202')
-                """);
-        jdbc.update("""
-                update protection_guides set status='ACTIVE', retired_at=null
-                where created_source='SYSTEM' and version=1
-                """);
-        jdbc.update("update protection_guide_version_counters set next_version=2");
-        userRepository.deleteAll();
-        TestLegalDocumentFixture.ensureCurrent(legalDocumentRepository, legalHistoryRepository);
-    }
-
     @Test
     void migrationCreatesRequiredConstraintsWithoutCascadeDelete() {
-        assertThat(jdbc.queryForObject("select to_regclass('public.guidance_views')::text", String.class))
-                .isEqualTo("guidance_views");
+        assertThat(jdbc.queryForObject("select to_regclass('\"USR_IDENTIPAT_IA\".\"TE_VISUALIZACION_GUIA\"')::text", String.class))
+                .contains("TE_VISUALIZACION_GUIA");
         List<String> definitions = jdbc.queryForList("""
                 select pg_get_constraintdef(oid)
                 from pg_constraint
-                where conrelid = 'guidance_views'::regclass
+                where conrelid = '\"USR_IDENTIPAT_IA\".\"TE_VISUALIZACION_GUIA\"'::regclass
                 """, String.class);
-        assertThat(definitions).anyMatch(value -> value.startsWith("PRIMARY KEY (guidance_view_id)"));
-        assertThat(definitions).anyMatch(value -> value.contains("FOREIGN KEY (analysis_id)")
-                && value.contains("REFERENCES analyses(analysis_id)") && !value.contains("CASCADE"));
-        assertThat(definitions).anyMatch(value -> value.contains("FOREIGN KEY (protection_type, guide_version)")
-                && value.contains("REFERENCES protection_guides(protection_type, version)"));
-        assertThat(definitions).anyMatch(value -> value.contains("UNIQUE (analysis_id, protection_type, guide_version)"));
-        assertThat(definitions).anyMatch(value -> value.contains("guide_version > 0"));
+        assertThat(definitions).anyMatch(value -> value.startsWith("PRIMARY KEY (\"UU_ID_VISUALIZACION\")"));
+        assertThat(definitions).anyMatch(value -> value.contains("FOREIGN KEY (\"UU_ID_ANALISIS\")")
+                && value.contains("TT_ANALISIS") && !value.contains("CASCADE"));
+        assertThat(definitions).anyMatch(value -> value.contains("FOREIGN KEY (\"VC_TIPO_PROTECCION\", \"NU_VERSION_GUIA\")")
+                && value.contains("TC_GUIA_PROTECCION"));
+        assertThat(definitions).anyMatch(value -> value.contains("UNIQUE (\"UU_ID_ANALISIS\", \"VC_TIPO_PROTECCION\", \"NU_VERSION_GUIA\")"));
+        assertThat(definitions).anyMatch(value -> value.contains("\"NU_VERSION_GUIA\" > 0"));
         assertThat(definitions).anyMatch(value -> value.contains("INVENTION_PATENT")
                 && value.contains("TRADE_SECRET"));
     }
@@ -135,7 +123,7 @@ class GuidanceViewIntegrationTest {
         MvcResult first = postView(owner, analysisId, "UTILITY_MODEL", 1).andExpect(status().isOk())
                 .andExpect(jsonPath("$.analysisId").value(analysisId.toString()))
                 .andExpect(jsonPath("$.protectionType").value("UTILITY_MODEL"))
-                .andExpect(jsonPath("$.guideVersion").value(1))
+                .andExpect(jsonPath("$.guideVersion").value(fixtures().activeGuideVersion("UTILITY_MODEL")))
                 .andExpect(jsonPath("$.firstViewedAt").isNotEmpty())
                 .andExpect(jsonPath("$.guidanceViewId").doesNotExist())
                 .andExpect(jsonPath("$.userId").doesNotExist())
@@ -204,7 +192,7 @@ class GuidanceViewIntegrationTest {
                         .cookie(owner.session()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.modalities[0].protectionType").value("UTILITY_MODEL"))
-                .andExpect(jsonPath("$.modalities[0].guideVersion").value(1))
+                .andExpect(jsonPath("$.modalities[0].guideVersion").value(fixtures().activeGuideVersion("UTILITY_MODEL")))
                 .andReturn();
         long displayedVersion = json(displayedGuidance).path("modalities").path(0).path("guideVersion").asLong();
         var draft = guideService.create(new ProtectionGuideCreateRequest(ProtectionType.UTILITY_MODEL,
@@ -213,16 +201,19 @@ class GuidanceViewIntegrationTest {
                 com.mnk.identipatia.audit.AuditContext.admin(admin.getUserId(), "127.0.0.1"));
         postView(owner, displayedAnalysisId, "UTILITY_MODEL", draft.version()).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("GUIDANCE_VERSION_NOT_AVAILABLE"));
-        postView(owner, displayedAnalysisId, "UTILITY_MODEL", 999).andExpect(status().isConflict())
+        postView(owner, displayedAnalysisId, "UTILITY_MODEL",
+                fixtures().nextGuideVersion("UTILITY_MODEL") + 1000).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("GUIDANCE_VERSION_NOT_AVAILABLE"));
 
         guideService.activate(draft.guideId(), authentication(admin),
                 com.mnk.identipatia.audit.AuditContext.admin(admin.getUserId(), "127.0.0.1"));
-        assertThat(guideRepository.findByProtectionTypeAndVersion(ProtectionType.UTILITY_MODEL, 1L)
+        assertThat(guideRepository.findByProtectionTypeAndVersion(ProtectionType.UTILITY_MODEL,
+                fixtures().activeGuideVersion("UTILITY_MODEL"))
                 .orElseThrow().getStatus().name()).isEqualTo("RETIRED");
         postView(owner, displayedAnalysisId, "UTILITY_MODEL", displayedVersion).andExpect(status().isOk());
         assertThat(viewRepository.findByAnalysisIdAndProtectionTypeAndGuideVersion(
-                displayedAnalysisId, ProtectionType.UTILITY_MODEL, 1L)).isPresent();
+                displayedAnalysisId, ProtectionType.UTILITY_MODEL,
+                fixtures().activeGuideVersion("UTILITY_MODEL"))).isPresent();
     }
 
     @Test
@@ -305,10 +296,8 @@ class GuidanceViewIntegrationTest {
                 """));
         UUID v2 = completedAnalysis(owner, v2Result("UTILITY_MODEL", "LIKELY"));
         UUID unsupported = completedAnalysis(owner, v2Result("UTILITY_MODEL", "LIKELY"));
-        StoredAnalysisResult stored = resultRepository.findById(unsupported).orElseThrow();
-        stored.setSchemaVersion("analysis-result/9.0");
-        stored.setResultJson(objectMapper.readTree("{\"schemaVersion\":\"analysis-result/9.0\"}"));
-        resultRepository.saveAndFlush(stored);
+        fixtures().replaceResultForNegativeCase(unsupported,
+                objectMapper.readTree("{\"schemaVersion\":\"analysis-result/9.0\"}"));
 
         postView(owner, v1, "COPYRIGHT", 1).andExpect(status().isOk());
         postView(owner, v2, "UTILITY_MODEL", 1).andExpect(status().isOk());
@@ -322,7 +311,7 @@ class GuidanceViewIntegrationTest {
         user.setDoiType("DNI");
         user.setUserType("STANDARD");
         user.setStatus("A");
-        User savedUser = userRepository.saveAndFlush(user);
+        User savedUser = userRepository.saveAndFlush(fixtures().registered(user));
         Csrf csrf = csrf();
         MvcResult created = mockMvc.perform(post("/standard-sessions")
                         .cookie(csrf.cookie()).header("X-XSRF-TOKEN", csrf.token())
@@ -334,12 +323,12 @@ class GuidanceViewIntegrationTest {
                 .filter(value -> value.getUser().getUserId().equals(savedUser.getUserId())).findFirst().orElseThrow();
         mockMvc.perform(post("/standard-session/consent").cookie(sessionCookie, csrf.cookie())
                         .header("X-XSRF-TOKEN", csrf.token()).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"contentHash\":\"" + TestLegalDocumentFixture.HASH
+                        .content("{\"contentHash\":\"" + fixtures().currentLegalHash()
                                 + "\",\"decision\":\"ACCEPTED\"}"))
                 .andExpect(status().isOk());
         UserTermsAcceptance acceptance = acceptanceRepository
                 .findByUserIdAndAcceptedContentSha256AndAcceptedDocumentUpdatedAt(
-                        savedUser.getUserId(), TestLegalDocumentFixture.HASH,
+                        savedUser.getUserId(), fixtures().currentLegalHash(),
                         legalDocumentRepository.findCurrent().orElseThrow().getUpdatedAt())
                 .orElseThrow();
         return new Browser(sessionCookie, csrf, savedUser, session, acceptance.getAcceptanceId());
@@ -368,7 +357,8 @@ class GuidanceViewIntegrationTest {
             analysis.setFailedAt(now);
             analysis.setFailureCode("WORKER_PROCESSING_ERROR");
         }
-        return analysisRepository.saveAndFlush(analysis).getAnalysisId();
+        return analysisRepository.saveAndFlush(fixtures().insertedByStandard(
+                analysis, owner.user().getUserId())).getAnalysisId();
     }
 
     private UUID completedAnalysis(Browser owner, JsonNode resultJson) {
@@ -378,13 +368,14 @@ class GuidanceViewIntegrationTest {
         analysis.setStatus(AnalysisStatus.COMPLETED);
         analysis.setCompletedAt(now);
         analysis.setUpdatedAt(now);
-        analysisRepository.saveAndFlush(analysis);
+        analysisRepository.saveAndFlush(fixtures().updatedByProcess(analysis,
+                com.mnk.identipatia.audit.TechnicalActor.ANALYSIS_WORKER));
         StoredAnalysisResult stored = new StoredAnalysisResult();
         stored.setAnalysisId(analysisId);
         stored.setSchemaVersion(resultJson.path("schemaVersion").asText());
         stored.setResultJson(resultJson);
         stored.setCreatedAt(now);
-        resultRepository.saveAndFlush(stored);
+        resultRepository.saveAndFlush(fixtures().processed(stored));
         return analysisId;
     }
 
@@ -410,7 +401,7 @@ class GuidanceViewIntegrationTest {
         user.setUserType("ADMIN");
         user.setStatus("A");
         user.setPassword("unused-for-direct-jwt-test");
-        return userRepository.saveAndFlush(user);
+        return userRepository.saveAndFlush(fixtures().inserted(user));
     }
 
     private UsernamePasswordAuthenticationToken authentication(User admin) {
@@ -420,6 +411,12 @@ class GuidanceViewIntegrationTest {
 
     private org.springframework.test.web.servlet.ResultActions postView(
             Browser browser, UUID analysisId, String protectionType, long guideVersion) throws Exception {
+        if (guideVersion == 1) {
+            guideVersion = database.manifest().guides().stream()
+                    .filter(guide -> guide.type().name().equals(protectionType)
+                            && "ACTIVE".equals(guide.status()))
+                    .mapToLong(guide -> guide.version()).findFirst().orElse(guideVersion);
+        }
         return postViewBody(browser, analysisId, protectionType, "{\"guideVersion\":" + guideVersion + "}");
     }
 

@@ -1,5 +1,11 @@
 package com.mnk.identipatia.legal;
 
+import com.mnk.identipatia.provisioning.e.EIsolatedDatabase;
+import com.mnk.identipatia.provisioning.e.EV18Fixtures;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.junit.jupiter.api.AfterEach;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mnk.identipatia.ai.GenerativeAiProvider;
@@ -23,16 +29,12 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.boot.test.mock.mockito.MockBean;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.util.List;
 import java.util.UUID;
@@ -61,12 +63,26 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
-@Testcontainers
+@org.junit.jupiter.api.parallel.ResourceLock("IDENTIPAT_E_PORT")
+@org.junit.jupiter.api.parallel.Execution(org.junit.jupiter.api.parallel.ExecutionMode.SAME_THREAD)
+@org.springframework.test.annotation.DirtiesContext(classMode = org.springframework.test.annotation.DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 class PersistentConsentIntegrationTest {
-    @Container
-    @ServiceConnection
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16")
-            .withDatabaseName("identipat_persistent_consent_test");
+    private static EIsolatedDatabase database;
+    private static final java.util.concurrent.atomic.AtomicInteger SCENARIO =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    @DynamicPropertySource
+    static void provision(DynamicPropertyRegistry registry) throws Exception {
+        database = EIsolatedDatabase.open("persistent_consent_" + SCENARIO.incrementAndGet());
+        database.register(registry);
+    }
+
+    @AfterEach
+    void closeDatabase() {
+        if (database != null) { database.close(); database = null; }
+    }
+
+    private EV18Fixtures fixtures() { return new EV18Fixtures(database); }
 
     @Autowired MockMvc mockMvc;
     @Autowired ObjectMapper objectMapper;
@@ -85,18 +101,6 @@ class PersistentConsentIntegrationTest {
 
     @BeforeEach
     void resetDatabase() {
-        jdbc.update("delete from guidance_views");
-        jdbc.update("delete from analysis_report_contexts");
-        jdbc.update("delete from analysis_results");
-        jdbc.update("delete from ai_invocations");
-        jdbc.update("delete from analysis_inputs");
-        jdbc.update("delete from analyses");
-        acceptanceRepository.deleteAll();
-        legacyConsentRepository.deleteAll();
-        sessionRepository.deleteAll();
-        documentRepository.deleteAll();
-        historyRepository.deleteAll();
-        userRepository.deleteAll();
         reset(provider, aiProperties);
         when(aiProperties.enabled()).thenReturn(true);
     }
@@ -105,48 +109,49 @@ class PersistentConsentIntegrationTest {
     void migrationCreatesSingletonHistoryAcceptanceAndTransitionalAnalysisInvariant() {
         assertThat(jdbc.queryForObject("""
                 SELECT COUNT(*)
-                FROM flyway_schema_history
+                FROM public.flyway_schema_history
                 WHERE version = '9'
                 AND success = true
                 """, Long.class
         )).isEqualTo(1L);
-        assertThat(jdbc.queryForObject("select to_regclass('public.legal_document')::text", String.class))
-                .isEqualTo("legal_document");
-        assertThat(jdbc.queryForObject("select to_regclass('public.legal_document_history')::text", String.class))
-                .isEqualTo("legal_document_history");
-        assertThat(jdbc.queryForObject("select to_regclass('public.user_terms_acceptances')::text", String.class))
-                .isEqualTo("user_terms_acceptances");
+        assertThat(jdbc.queryForObject("select to_regclass('\"USR_IDENTIPAT_IA\".\"TG_DOCUMENTO_LEGAL\"')::text", String.class))
+                .contains("TG_DOCUMENTO_LEGAL");
+        assertThat(jdbc.queryForObject("select to_regclass('\"USR_IDENTIPAT_IA\".\"TH_DOCUMENTO_LEGAL\"')::text", String.class))
+                .contains("TH_DOCUMENTO_LEGAL");
+        assertThat(jdbc.queryForObject("select to_regclass('\"USR_IDENTIPAT_IA\".\"TH_ACEPTACION_TERMINOS\"')::text", String.class))
+                .contains("TH_ACEPTACION_TERMINOS");
 
-        List<String> acceptanceConstraints = constraints("user_terms_acceptances");
+        List<String> acceptanceConstraints = constraints("TH_ACEPTACION_TERMINOS");
         assertThat(acceptanceConstraints).anyMatch(value -> value.contains(
-                "UNIQUE (user_id, accepted_content_sha256, accepted_document_updated_at)"));
-        assertThat(acceptanceConstraints).anyMatch(value -> value.contains("UNIQUE (acceptance_id, user_id)"));
+                "\"NU_ID_USUARIO\", \"CH_HASH_CONTENIDO_ACEPTADO\", \"DT_VIGENCIA_ACEPTADA\""));
+        assertThat(acceptanceConstraints).anyMatch(value -> value.contains("\"UU_ID_ACEPTACION\", \"NU_ID_USUARIO\""));
         assertThat(acceptanceConstraints).anyMatch(value -> value.contains("STANDARD_REGISTRATION")
                 && value.contains("STANDARD_WEB"));
-        assertThat(acceptanceConstraints).anyMatch(value -> value.contains("legal_document_history"));
+        assertThat(acceptanceConstraints).anyMatch(value -> value.contains("TH_DOCUMENTO_LEGAL"));
         assertThat(jdbc.queryForObject("""
                 select is_nullable
                 from information_schema.columns
-                where table_schema = 'public'
-                  and table_name = 'user_terms_acceptances'
-                  and column_name = 'accepted_document_updated_at'
+                where table_schema = 'USR_IDENTIPAT_IA'
+                  and table_name = 'TH_ACEPTACION_TERMINOS'
+                  and column_name = 'DT_VIGENCIA_ACEPTADA'
                 """, String.class)).isEqualTo("NO");
 
-        List<String> documentConstraints = constraints("legal_document");
-        assertThat(documentConstraints).anyMatch(value -> value.contains("UNIQUE (singleton_key)"));
-        assertThat(documentConstraints).anyMatch(value -> value.contains("singleton_key = 1"));
+        List<String> documentConstraints = constraints("TG_DOCUMENTO_LEGAL");
+        assertThat(documentConstraints).anyMatch(value -> value.contains("UNIQUE (\"NU_CLAVE_UNICA\")"));
+        assertThat(documentConstraints).anyMatch(value -> value.contains("\"NU_CLAVE_UNICA\" = 1"));
 
-        List<String> analysisConstraints = constraints("analyses");
-        assertThat(analysisConstraints).anyMatch(value -> value.contains("terms_acceptance_id")
-                && value.contains("user_terms_acceptances"));
-        assertThat(analysisConstraints).anyMatch(value -> value.contains("consent_event_id IS NOT NULL")
-                && value.contains("terms_acceptance_id IS NOT NULL"));
+        List<String> analysisConstraints = constraints("TT_ANALISIS");
+        assertThat(analysisConstraints).anyMatch(value -> value.contains("UU_ID_ACEPTACION")
+                && value.contains("TH_ACEPTACION_TERMINOS"));
+        assertThat(analysisConstraints).anyMatch(value -> value.contains("UU_ID_EVENTO_CONSENTIMIENTO")
+                && value.contains("UU_ID_ACEPTACION") && value.contains("IS NOT NULL"));
     }
 
     @Test
     void adminUpsertSanitizesHashesSnapshotsAndCanReturnToHistoricalHash() throws Exception {
         mockMvc.perform(get("/legal-document"))
-                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("LEGAL_DOCUMENT_NOT_FOUND"));
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.contentHash").value(fixtures().currentLegalHash()));
         mockMvc.perform(put("/admin/legal-document").contentType(MediaType.APPLICATION_JSON)
                         .content(legalBody("Title A", "<p>Text A</p>")))
                 .andExpect(status().isUnauthorized());
@@ -170,7 +175,7 @@ class PersistentConsentIntegrationTest {
         String sanitized = firstJson.path("contentHtml").asText();
         assertThat(sanitized).doesNotContain("script", "onclick", "<img", "id=");
         assertThat(sanitized).contains("target=\"_blank\"", "rel=\"noopener noreferrer\"", "https://example.org");
-        assertThat(historyRepository.count()).isEqualTo(1);
+        assertThat(historyRepository.count()).isEqualTo(2);
 
         User secondAdmin = saveUser("ADMIN");
         String secondBearer = "Bearer " + jwtService.generateToken(secondAdmin.getDoi());
@@ -181,7 +186,7 @@ class PersistentConsentIntegrationTest {
         assertThat(json(same).path("contentHash").asText()).isEqualTo(hashA);
         assertThat(json(same).path("updatedAt").asText()).isEqualTo(firstJson.path("updatedAt").asText());
         assertThat(documentRepository.findCurrent().orElseThrow().getUpdatedBy()).isEqualTo(admin.getUserId());
-        assertThat(historyRepository.count()).isEqualTo(1);
+        assertThat(historyRepository.count()).isEqualTo(2);
 
         MvcResult second = mockMvc.perform(put("/admin/legal-document")
                         .header("Authorization", secondBearer).contentType(MediaType.APPLICATION_JSON)
@@ -190,7 +195,7 @@ class PersistentConsentIntegrationTest {
         assertThat(json(second).path("contentHash").asText()).isNotEqualTo(hashA);
         assertThat(json(second).path("documentId").asText()).isEqualTo(documentId);
         assertThat(documentRepository.findCurrent().orElseThrow().getUpdatedBy()).isEqualTo(secondAdmin.getUserId());
-        assertThat(historyRepository.count()).isEqualTo(2);
+        assertThat(historyRepository.count()).isEqualTo(3);
 
         MvcResult returned = mockMvc.perform(put("/admin/legal-document").header("Authorization", bearer)
                         .contentType(MediaType.APPLICATION_JSON).content(legalBody("Title A", dangerous)))
@@ -198,7 +203,7 @@ class PersistentConsentIntegrationTest {
                 .andExpect(jsonPath("$.documentId").value(documentId)).andReturn();
         assertThat(json(returned).path("updatedAt").asText())
                 .isNotEqualTo(firstJson.path("updatedAt").asText());
-        assertThat(historyRepository.count()).isEqualTo(2);
+        assertThat(historyRepository.count()).isEqualTo(3);
 
         mockMvc.perform(get("/legal-document"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.contentHash").value(hashA))
@@ -206,10 +211,16 @@ class PersistentConsentIntegrationTest {
                 .andExpect(jsonPath("$.acceptanceId").doesNotExist())
                 .andExpect(jsonPath("$.updatedBy").doesNotExist());
 
+        var current = documentRepository.findCurrent().orElseThrow();
         assertThatThrownBy(() -> jdbc.update("""
-                insert into legal_document(document_id,singleton_key,title,content_html,content_sha256,updated_at)
-                values (?,1,'Duplicate','<p>Duplicate</p>',?,now())
-                """, UUID.randomUUID(), hashA)).isInstanceOf(DataIntegrityViolationException.class);
+                insert into "USR_IDENTIPAT_IA"."TG_DOCUMENTO_LEGAL"
+                ("UU_ID_DOCUMENTO_LEGAL","NU_CLAVE_UNICA","VC_TITULO","CL_CONTENIDO_HTML",
+                 "CH_HASH_CONTENIDO","DT_FECHA_VIGENCIA","VC_USR_INS","DT_FECHA_INS","VC_HOST_INS")
+                values (?,1,?,?,?,?,?,now(),?)
+                """, UUID.randomUUID(), current.getTitle(), current.getContentHtml(),
+                current.getContentSha256(), java.sql.Timestamp.from(current.getUpdatedAt()),
+                fixtures().admin().actor(),
+                fixtures().admin().host())).isInstanceOf(DataIntegrityViolationException.class);
     }
 
     @Test
@@ -222,7 +233,7 @@ class PersistentConsentIntegrationTest {
         mockMvc.perform(csrfPost("/users", csrf).content(registrationBody("REG-NO-DOC", null, true)))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("LEGAL_ACCEPTANCE_REQUIRED"));
         mockMvc.perform(csrfPost("/users", csrf).content(registrationBody("REG-NO-DOC-2", zeroHash(), true)))
-                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("LEGAL_DOCUMENT_NOT_FOUND"));
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("LEGAL_DOCUMENT_CHANGED"));
 
         User admin = saveUser("ADMIN");
         String currentHash = putLegal(admin, "Registration", "<p>Registration terms</p>");
@@ -300,7 +311,7 @@ class PersistentConsentIntegrationTest {
         assertThat(returnedHashA).isEqualTo(hashA);
         Instant effectiveA2 = documentRepository.findCurrent().orElseThrow().getUpdatedAt();
         assertThat(effectiveA2).isNotEqualTo(effectiveA1);
-        assertThat(historyRepository.count()).isEqualTo(2);
+        assertThat(historyRepository.count()).isEqualTo(3);
 
         mockMvc.perform(get("/standard-session").cookie(session2))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.consentRequired").value(true));
@@ -382,7 +393,7 @@ class PersistentConsentIntegrationTest {
                 select pg_get_constraintdef(oid)
                 from pg_constraint
                 where conrelid = ?::regclass
-                """, String.class, table);
+                """, String.class, "\"USR_IDENTIPAT_IA\".\"" + table + "\"");
     }
 
     private String putLegal(User admin, String title, String html) throws Exception {
@@ -425,7 +436,8 @@ class PersistentConsentIntegrationTest {
         user.setUserType(type);
         user.setStatus("A");
         user.setPassword("ADMIN".equals(type) ? "unused" : null);
-        return userRepository.saveAndFlush(user);
+        return userRepository.saveAndFlush("ADMIN".equals(type)
+                ? fixtures().inserted(user) : fixtures().registered(user));
     }
 
     private String registrationBody(String doi, String hash, boolean accepted) {

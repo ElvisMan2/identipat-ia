@@ -1,5 +1,11 @@
 package com.mnk.identipatia.reporting;
 
+import com.mnk.identipatia.provisioning.e.EIsolatedDatabase;
+import com.mnk.identipatia.provisioning.e.EV18Fixtures;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.junit.jupiter.api.AfterEach;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mnk.identipatia.analysis.model.Analysis;
@@ -30,14 +36,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.http.HttpHeaders;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.transaction.annotation.Transactional;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -56,16 +57,27 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
-@Testcontainers
-@Transactional
+@org.junit.jupiter.api.parallel.ResourceLock("IDENTIPAT_E_PORT")
+@org.junit.jupiter.api.parallel.Execution(org.junit.jupiter.api.parallel.ExecutionMode.SAME_THREAD)
+@org.springframework.test.annotation.DirtiesContext(classMode = org.springframework.test.annotation.DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 class OperationalAnalysisQueryIntegrationTest {
-    private static final String LEGAL_HASH =
-            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
-    @Container
-    @ServiceConnection
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16")
-            .withDatabaseName("identipat_operational_query_test");
+    private static EIsolatedDatabase database;
+    private static final java.util.concurrent.atomic.AtomicInteger SCENARIO =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    @DynamicPropertySource
+    static void provision(DynamicPropertyRegistry registry) throws Exception {
+        database = EIsolatedDatabase.open("operational_query_" + SCENARIO.incrementAndGet());
+        database.register(registry);
+    }
+
+    @AfterEach
+    void closeDatabase() {
+        if (database != null) { database.close(); database = null; }
+    }
+
+    private EV18Fixtures fixtures() { return new EV18Fixtures(database); }
 
     @Autowired ObjectMapper objectMapper;
     @Autowired UserRepository userRepository;
@@ -97,7 +109,7 @@ class OperationalAnalysisQueryIntegrationTest {
         user.setFirstName("Actual");
         user.setPaternalLastName(" Apellido ");
         user.setMaternalLastName(" Vigente ");
-        userRepository.saveAndFlush(user);
+        userRepository.saveAndFlush(fixtures().updated(user));
 
         PagedResponse<OperationalAnalysisListItem> page0 = query(0, 2, null, null, null,
                 null, null, null, null);
@@ -235,7 +247,7 @@ class OperationalAnalysisQueryIntegrationTest {
         StoredAnalysisResult stored = resultRepository.findById(v1.getAnalysisId()).orElseThrow();
         stored.setSchemaVersion("analysis-result/9.0");
         stored.setResultJson(objectMapper.readTree("{\"schemaVersion\":\"analysis-result/9.0\"}"));
-        resultRepository.saveAndFlush(stored);
+        fixtures().replaceResultForNegativeCase(v1.getAnalysisId(), stored.getResultJson());
         assertThatThrownBy(() -> query(
                 0, 20, null, null, null, null, null, null, "createdAt,asc"))
                 .isInstanceOf(OperationalAnalysisDatasetException.class)
@@ -247,7 +259,7 @@ class OperationalAnalysisQueryIntegrationTest {
         User admin = user("Admin", "Operador", null, "ADMIN-LIST", "admin-list@example.test");
         admin.setUserType("ADMIN");
         admin.setPassword("unused-for-jwt");
-        userRepository.saveAndFlush(admin);
+        userRepository.saveAndFlush(fixtures().updated(admin));
         User subject = user("Sujeto", "Tabla", "Actual", "SUBJECT-1", "subject@example.test");
         Instant base = Instant.parse("2026-11-03T15:00:00Z");
         Analysis a1 = analysis(subject, uuid(21), base, AnalysisStatus.RECEIVED,
@@ -296,7 +308,7 @@ class OperationalAnalysisQueryIntegrationTest {
         User admin = user("Admin", "Exportador", null, "ADMIN-EQUIV", "admin-equiv@example.test");
         admin.setUserType("ADMIN");
         admin.setPassword("unused-for-jwt");
-        userRepository.saveAndFlush(admin);
+        userRepository.saveAndFlush(fixtures().updated(admin));
         User target = user(
                 "Equivalencia", "Compartida", "Filtros", "EQUIV-1", "equiv@example.test");
         User other = user("Otro", "Usuario", null, "EQUIV-2", "other-equiv@example.test");
@@ -437,7 +449,7 @@ class OperationalAnalysisQueryIntegrationTest {
         user.setProfession("Profesional");
         user.setStatus("A");
         user.setCreationDate(LocalDateTime.of(2026, 1, 1, 10, 0));
-        return userRepository.saveAndFlush(user);
+        return userRepository.saveAndFlush(fixtures().inserted(user));
     }
 
     private Analysis analysis(
@@ -465,7 +477,7 @@ class OperationalAnalysisQueryIntegrationTest {
             analysis.setFailedAt(createdAt.plusSeconds(1));
             analysis.setFailureCode("WORKER_PROCESSING_ERROR");
         }
-        return analysisRepository.saveAndFlush(analysis);
+        return analysisRepository.saveAndFlush(fixtures().insertedAt(analysis, fixtures().admin(), createdAt));
     }
 
     private Analysis analysisWithStandardContext(
@@ -474,7 +486,7 @@ class OperationalAnalysisQueryIntegrationTest {
         Analysis analysis = analysis(user, id, createdAt, status, inputType, false);
         analysis.setSessionId(contextSource.getSessionId());
         analysis.setTermsAcceptanceId(contextSource.getTermsAcceptanceId());
-        return analysisRepository.saveAndFlush(analysis);
+        return analysisRepository.saveAndFlush(fixtures().updated(analysis));
     }
 
     private void storedResult(Analysis analysis, JsonNode result) {
@@ -483,26 +495,20 @@ class OperationalAnalysisQueryIntegrationTest {
         stored.setSchemaVersion(result.path("schemaVersion").asText());
         stored.setResultJson(result);
         stored.setCreatedAt(analysis.getCreatedAt().plusSeconds(1));
-        resultRepository.saveAndFlush(stored);
+        resultRepository.saveAndFlush(fixtures().insertedAt(stored, fixtures().admin(), stored.getCreatedAt()));
     }
 
     private StandardContext standardContext(User user, Instant now) {
-        LegalDocumentHistory history = legalHistoryRepository.findById(LEGAL_HASH).orElseGet(() -> {
-            LegalDocumentHistory created = new LegalDocumentHistory();
-            created.setContentSha256(LEGAL_HASH);
-            created.setTitle("Terminos de prueba");
-            created.setContentHtml("<p>Contenido</p>");
-            created.setCapturedAt(now);
-            return legalHistoryRepository.saveAndFlush(created);
-        });
+        LegalDocumentHistory history = legalHistoryRepository.findById(fixtures().currentLegalHash())
+                .orElseThrow();
         UserTermsAcceptance acceptance = new UserTermsAcceptance();
         acceptance.setAcceptanceId(UUID.randomUUID());
         acceptance.setUserId(user.getUserId());
         acceptance.setAcceptedContentSha256(history.getContentSha256());
-        acceptance.setAcceptedDocumentUpdatedAt(history.getCapturedAt());
+        acceptance.setAcceptedDocumentUpdatedAt(fixtures().currentLegalEffectiveAt());
         acceptance.setAcceptedAt(now);
         acceptance.setSource("STANDARD_WEB");
-        acceptanceRepository.saveAndFlush(acceptance);
+        acceptanceRepository.saveAndFlush(fixtures().insertedAt(acceptance, fixtures().admin(), now));
 
         StandardSession session = new StandardSession();
         session.setSessionId(UUID.randomUUID());
@@ -513,7 +519,7 @@ class OperationalAnalysisQueryIntegrationTest {
         session.setLastActivityAt(now);
         session.setExpiresAt(now.plusSeconds(3600));
         session.setAbsoluteExpiresAt(now.plusSeconds(7200));
-        sessionRepository.saveAndFlush(session);
+        sessionRepository.saveAndFlush(fixtures().insertedAt(session, fixtures().admin(), now));
         return new StandardContext(session.getSessionId(), acceptance.getAcceptanceId());
     }
 
@@ -522,9 +528,9 @@ class OperationalAnalysisQueryIntegrationTest {
         view.setGuidanceViewId(UUID.randomUUID());
         view.setAnalysisId(analysisId);
         view.setProtectionType(com.mnk.identipatia.analysis.result.v2.ProtectionType.valueOf(protectionType));
-        view.setGuideVersion(1L);
+        view.setGuideVersion(fixtures().activeGuideVersion(protectionType));
         view.setFirstViewedAt(Instant.parse("2026-11-03T17:00:00Z"));
-        guidanceViewRepository.saveAndFlush(view);
+        guidanceViewRepository.saveAndFlush(fixtures().insertedAt(view, fixtures().admin(), view.getFirstViewedAt()));
     }
 
     private JsonNode v1Result() throws Exception {

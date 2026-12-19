@@ -63,6 +63,7 @@ class UserPhoneMigrationTest {
                 Flyway.configure()
                         .dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
                         .locations("classpath:db/migration")
+                        .target(MigrationVersion.fromVersion("13"))
                         .load()
                         .migrate();
 

@@ -41,7 +41,7 @@ class AnalysisAdmissionMigrationTest {
                         standard.consentId(), "TEXT", migrationNow.minusDays(3), "COMPLETED");
 
                 Flyway.configure().dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
-                        .load().migrate();
+                        .target("10").load().migrate();
 
                 Map<UUID, AdmissionRow> admissions = readAdmissions(connection);
                 assertThat(admissions).containsOnlyKeys(recentTerminal, historicalActive);

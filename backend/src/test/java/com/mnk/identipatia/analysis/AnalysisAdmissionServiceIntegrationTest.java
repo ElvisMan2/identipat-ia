@@ -1,5 +1,11 @@
 package com.mnk.identipatia.analysis;
 
+import com.mnk.identipatia.provisioning.e.EIsolatedDatabase;
+import com.mnk.identipatia.provisioning.e.EV18Fixtures;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.junit.jupiter.api.AfterEach;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mnk.identipatia.analysis.model.AnalysisInputType;
 import com.mnk.identipatia.analysis.service.AnalysisAccessContext;
@@ -13,14 +19,10 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
@@ -48,14 +50,28 @@ import static org.mockito.Mockito.when;
         "app.analysis.admission.enabled=true"
 })
 @ActiveProfiles("test")
-@Testcontainers
+@org.junit.jupiter.api.parallel.ResourceLock("IDENTIPAT_E_PORT")
+@org.junit.jupiter.api.parallel.Execution(org.junit.jupiter.api.parallel.ExecutionMode.SAME_THREAD)
+@org.springframework.test.annotation.DirtiesContext(classMode = org.springframework.test.annotation.DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 class AnalysisAdmissionServiceIntegrationTest {
     private static final long ADVISORY_LOCK_KEY = 4_942_446_500_001L;
 
-    @Container
-    @ServiceConnection
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16")
-            .withDatabaseName("identipat_admission_test");
+    private static EIsolatedDatabase database;
+    private static final java.util.concurrent.atomic.AtomicInteger SCENARIO =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    @DynamicPropertySource
+    static void provision(DynamicPropertyRegistry registry) throws Exception {
+        database = EIsolatedDatabase.open("admission_service_" + SCENARIO.incrementAndGet());
+        database.register(registry);
+    }
+
+    @AfterEach
+    void closeDatabase() {
+        if (database != null) { database.close(); database = null; }
+    }
+
+    private EV18Fixtures fixtures() { return new EV18Fixtures(database); }
 
     @Autowired AnalysisAdmissionService admissionService;
     @Autowired UserRepository userRepository;
@@ -69,10 +85,6 @@ class AnalysisAdmissionServiceIntegrationTest {
 
     @BeforeEach
     void resetState() {
-        jdbc.update("DELETE FROM analysis_admissions");
-        jdbc.update("DELETE FROM analysis_inputs");
-        jdbc.update("DELETE FROM analyses");
-        jdbc.update("DELETE FROM users");
         now = databaseNow();
         when(clock.instant()).thenReturn(now);
     }
@@ -86,11 +98,11 @@ class AnalysisAdmissionServiceIntegrationTest {
                 "Descripción técnica original suficiente.", "Descripción técnica original suficiente.",
                 objectMapper.createObjectNode(), null);
 
-        assertThat(jdbc.queryForObject("SELECT state FROM analysis_admissions WHERE admission_id = ?",
+        assertThat(jdbc.queryForObject("SELECT \"VC_ESTADO\" FROM \"USR_IDENTIPAT_IA\".\"TT_ADMISION_ANALISIS\" WHERE \"UU_ID_ADMISION\" = ?",
                 String.class, reservation.admissionId())).isEqualTo("ACCEPTED");
-        assertThat(jdbc.queryForObject("SELECT analysis_id FROM analysis_admissions WHERE admission_id = ?",
+        assertThat(jdbc.queryForObject("SELECT \"UU_ID_ANALISIS\" FROM \"USR_IDENTIPAT_IA\".\"TT_ADMISION_ANALISIS\" WHERE \"UU_ID_ADMISION\" = ?",
                 UUID.class, reservation.admissionId())).isEqualTo(created.analysisId());
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM analysis_inputs WHERE analysis_id = ?",
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM \"USR_IDENTIPAT_IA\".\"TT_ENTRADA_ANALISIS\" WHERE \"UU_ID_ANALISIS\" = ?",
                 Integer.class, created.analysisId())).isEqualTo(1);
     }
 
@@ -106,7 +118,7 @@ class AnalysisAdmissionServiceIntegrationTest {
         assertThat(outcomes.stream().filter(ApiException.class::isInstance)
                 .map(ApiException.class::cast).map(ApiException::getCode))
                 .containsExactly("ANALYSIS_ALREADY_ACTIVE");
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM analysis_admissions WHERE state = 'RESERVED'",
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM \"USR_IDENTIPAT_IA\".\"TT_ADMISION_ANALISIS\" WHERE \"VC_ESTADO\" = 'RESERVED'",
                 Integer.class)).isEqualTo(1);
     }
 
@@ -143,11 +155,13 @@ class AnalysisAdmissionServiceIntegrationTest {
 
         Instant outsideHourlyWindow = databaseNow().minus(Duration.ofMinutes(61));
         jdbc.update("""
-                UPDATE analysis_admissions
-                SET reserved_at = ?, accepted_at = ?, expires_at = ?
-                WHERE analysis_id = ?
+                UPDATE "USR_IDENTIPAT_IA"."TT_ADMISION_ANALISIS"
+                SET "DT_FECHA_RESERVA" = ?, "DT_FECHA_ADMISION" = ?, "DT_FECHA_EXPIRACION" = ?,
+                    "VC_USR_UPD"=?, "DT_FECHA_UPD"=clock_timestamp(), "VC_HOST_UPD"=?
+                WHERE "UU_ID_ANALISIS" = ?
                 """, atUtc(outsideHourlyWindow), atUtc(outsideHourlyWindow),
-                atUtc(outsideHourlyWindow.plusSeconds(480)), oldest);
+                atUtc(outsideHourlyWindow.plusSeconds(480)),
+                fixtures().admin().actor(), fixtures().admin().host(), oldest);
         assertThat(admissionService.reserve(standard(user), AnalysisInputType.TEXT).enabled()).isTrue();
     }
 
@@ -178,13 +192,13 @@ class AnalysisAdmissionServiceIntegrationTest {
         assertThatThrownBy(() -> admissionService.reserve(standard(user), AnalysisInputType.TEXT))
                 .isInstanceOfSatisfying(ApiException.class,
                         exception -> assertThat(exception.getCode()).isEqualTo("ANALYSIS_ALREADY_ACTIVE"));
-        jdbc.update("UPDATE analyses SET status = 'COMPLETED', completed_at = ?, updated_at = ? WHERE analysis_id = ?",
-                atUtc(now), atUtc(now), analysisId);
+        jdbc.update("UPDATE \"USR_IDENTIPAT_IA\".\"TT_ANALISIS\" SET \"VC_ESTADO\" = 'COMPLETED', \"DT_FECHA_COMPLETADO\" = ?, \"DT_ULTIMO_CAMBIO\" = ?, \"VC_USR_UPD\"=?, \"DT_FECHA_UPD\"=clock_timestamp(), \"VC_HOST_UPD\"=? WHERE \"UU_ID_ANALISIS\" = ?",
+                atUtc(now), atUtc(now), fixtures().admin().actor(), fixtures().admin().host(), analysisId);
 
         assertThat(admissionService.reserve(standard(user), AnalysisInputType.TEXT).enabled()).isTrue();
         assertThat(jdbc.queryForObject("""
-                SELECT COUNT(*) FROM analysis_admissions
-                WHERE user_id = ? AND state IN ('ACCEPTED', 'RESERVED')
+                SELECT COUNT(*) FROM "USR_IDENTIPAT_IA"."TT_ADMISION_ANALISIS"
+                WHERE "NU_ID_USUARIO" = ? AND "VC_ESTADO" IN ('ACCEPTED', 'RESERVED')
                 """, Integer.class, user.getUserId())).isEqualTo(2);
     }
 
@@ -208,11 +222,12 @@ class AnalysisAdmissionServiceIntegrationTest {
         AnalysisAccessContext admin = AnalysisAccessContext.admin(user("ADMIN"));
         var expired = admissionService.reserve(admin, AnalysisInputType.TEXT);
         jdbc.update("""
-                UPDATE analysis_admissions
-                SET reserved_at = clock_timestamp() - interval '9 minutes',
-                    expires_at = clock_timestamp() - interval '1 second'
-                WHERE admission_id = ?
-                """, expired.admissionId());
+                UPDATE "USR_IDENTIPAT_IA"."TT_ADMISION_ANALISIS"
+                SET "DT_FECHA_RESERVA" = clock_timestamp() - interval '9 minutes',
+                    "DT_FECHA_EXPIRACION" = clock_timestamp() - interval '1 second',
+                    "VC_USR_UPD"=?, "DT_FECHA_UPD"=clock_timestamp(), "VC_HOST_UPD"=?
+                WHERE "UU_ID_ADMISION" = ?
+                """, fixtures().admin().actor(), fixtures().admin().host(), expired.admissionId());
 
         var replacement = admissionService.reserve(AnalysisAccessContext.admin(user("ADMIN")),
                 AnalysisInputType.TEXT);
@@ -223,9 +238,9 @@ class AnalysisAdmissionServiceIntegrationTest {
         admissionService.release(expired);
         admissionService.release(expired);
 
-        assertThat(jdbc.queryForObject("SELECT state FROM analysis_admissions WHERE admission_id = ?",
+        assertThat(jdbc.queryForObject("SELECT \"VC_ESTADO\" FROM \"USR_IDENTIPAT_IA\".\"TT_ADMISION_ANALISIS\" WHERE \"UU_ID_ADMISION\" = ?",
                 String.class, expired.admissionId())).isEqualTo("RELEASED");
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM analyses", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM \"USR_IDENTIPAT_IA\".\"TT_ANALISIS\"", Integer.class)).isZero();
     }
 
     @Test
@@ -249,12 +264,15 @@ class AnalysisAdmissionServiceIntegrationTest {
 
                 awaitAdvisoryLockWaiter();
                 try (PreparedStatement expire = holder.prepareStatement("""
-                        UPDATE analysis_admissions
-                        SET reserved_at = clock_timestamp() - interval '9 minutes',
-                            expires_at = clock_timestamp() - interval '1 second'
-                        WHERE admission_id = ?
+                        UPDATE "USR_IDENTIPAT_IA"."TT_ADMISION_ANALISIS"
+                        SET "DT_FECHA_RESERVA" = clock_timestamp() - interval '9 minutes',
+                            "DT_FECHA_EXPIRACION" = clock_timestamp() - interval '1 second',
+                            "VC_USR_UPD"=?, "DT_FECHA_UPD"=clock_timestamp(), "VC_HOST_UPD"=?
+                        WHERE "UU_ID_ADMISION" = ?
                         """)) {
-                    expire.setObject(1, reservation.admissionId());
+                    expire.setString(1, fixtures().admin().actor());
+                    expire.setString(2, fixtures().admin().host());
+                    expire.setObject(3, reservation.admissionId());
                     assertThat(expire.executeUpdate()).isEqualTo(1);
                 }
                 holder.commit();
@@ -270,7 +288,7 @@ class AnalysisAdmissionServiceIntegrationTest {
             }
         }
 
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM analyses", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM \"USR_IDENTIPAT_IA\".\"TT_ANALISIS\"", Integer.class)).isZero();
         admissionService.release(reservation);
         assertThat(admissionState(reservation)).isEqualTo("RELEASED");
     }
@@ -279,22 +297,7 @@ class AnalysisAdmissionServiceIntegrationTest {
     void confirmationFailureAfterFlushRollsBackAnalysisAndInput() {
         AnalysisAccessContext admin = AnalysisAccessContext.admin(user("ADMIN"));
         var reservation = admissionService.reserve(admin, AnalysisInputType.TEXT);
-        jdbc.execute("""
-                CREATE FUNCTION reject_test_admission_acceptance() RETURNS trigger
-                LANGUAGE plpgsql AS $$
-                BEGIN
-                    IF NEW.state = 'ACCEPTED' THEN
-                        RAISE EXCEPTION 'synthetic acceptance failure';
-                    END IF;
-                    RETURN NEW;
-                END
-                $$
-                """);
-        jdbc.execute("""
-                CREATE TRIGGER reject_test_admission_acceptance_trigger
-                BEFORE UPDATE ON analysis_admissions
-                FOR EACH ROW EXECUTE FUNCTION reject_test_admission_acceptance()
-                """);
+        fixtures().installAdmissionFailureTrigger();
         try {
             assertThatThrownBy(() -> admissionService.confirm(
                     reservation, admin, AnalysisInputType.TEXT,
@@ -303,12 +306,11 @@ class AnalysisAdmissionServiceIntegrationTest {
                     objectMapper.createObjectNode(), null))
                     .isInstanceOf(RuntimeException.class);
 
-            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM analyses", Integer.class)).isZero();
-            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM analysis_inputs", Integer.class)).isZero();
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM \"USR_IDENTIPAT_IA\".\"TT_ANALISIS\"", Integer.class)).isZero();
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM \"USR_IDENTIPAT_IA\".\"TT_ENTRADA_ANALISIS\"", Integer.class)).isZero();
             assertThat(admissionState(reservation)).isEqualTo("RESERVED");
         } finally {
-            jdbc.execute("DROP TRIGGER IF EXISTS reject_test_admission_acceptance_trigger ON analysis_admissions");
-            jdbc.execute("DROP FUNCTION IF EXISTS reject_test_admission_acceptance()");
+            fixtures().removeAdmissionFailureTrigger();
             admissionService.release(reservation);
         }
     }
@@ -331,14 +333,14 @@ class AnalysisAdmissionServiceIntegrationTest {
         String state = admissionState(reservation);
         if ("ACCEPTED".equals(state)) {
             assertThat(outcomes).anyMatch(com.mnk.identipatia.analysis.dto.AnalysisCreatedResponse.class::isInstance);
-            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM analyses", Integer.class)).isEqualTo(1);
-            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM analysis_inputs", Integer.class)).isEqualTo(1);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM \"USR_IDENTIPAT_IA\".\"TT_ANALISIS\"", Integer.class)).isEqualTo(1);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM \"USR_IDENTIPAT_IA\".\"TT_ENTRADA_ANALISIS\"", Integer.class)).isEqualTo(1);
             admissionService.release(reservation);
             assertThat(admissionState(reservation)).isEqualTo("ACCEPTED");
         } else {
             assertThat(state).isEqualTo("RELEASED");
-            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM analyses", Integer.class)).isZero();
-            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM analysis_inputs", Integer.class)).isZero();
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM \"USR_IDENTIPAT_IA\".\"TT_ANALISIS\"", Integer.class)).isZero();
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM \"USR_IDENTIPAT_IA\".\"TT_ENTRADA_ANALISIS\"", Integer.class)).isZero();
             admissionService.release(reservation);
             assertThat(admissionState(reservation)).isEqualTo("RELEASED");
         }
@@ -416,7 +418,7 @@ class AnalysisAdmissionServiceIntegrationTest {
     }
 
     private String admissionState(AnalysisAdmissionService.Reservation reservation) {
-        return jdbc.queryForObject("SELECT state FROM analysis_admissions WHERE admission_id = ?",
+        return jdbc.queryForObject("SELECT \"VC_ESTADO\" FROM \"USR_IDENTIPAT_IA\".\"TT_ADMISION_ANALISIS\" WHERE \"UU_ID_ADMISION\" = ?",
                 String.class, reservation.admissionId());
     }
 
@@ -430,7 +432,8 @@ class AnalysisAdmissionServiceIntegrationTest {
         user.setDoiType("DNI");
         user.setUserType(type);
         user.setStatus("A");
-        return userRepository.saveAndFlush(user);
+        return userRepository.saveAndFlush("STANDARD".equals(type)
+                ? fixtures().registered(user) : fixtures().inserted(user));
     }
 
     private static AnalysisAccessContext standard(User user) {
@@ -445,18 +448,20 @@ class AnalysisAdmissionServiceIntegrationTest {
         boolean completed = "COMPLETED".equals(status);
         boolean failed = "FAILED".equals(status);
         jdbc.update("""
-                INSERT INTO analyses
-                    (analysis_id, user_id, input_type, status, created_at, completed_at, failed_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO "USR_IDENTIPAT_IA"."TT_ANALISIS"
+                    ("UU_ID_ANALISIS", "NU_ID_USUARIO", "VC_TIPO_ENTRADA", "VC_ESTADO", "DT_FECHA_INS", "DT_FECHA_COMPLETADO", "DT_FECHA_FALLO", "DT_ULTIMO_CAMBIO", "VC_USR_INS", "VC_HOST_INS")
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, analysisId, user.getUserId(), type.name(), status, atUtc(reservedAt),
-                completed ? atUtc(reservedAt) : null, failed ? atUtc(reservedAt) : null, atUtc(reservedAt));
+                completed ? atUtc(reservedAt) : null, failed ? atUtc(reservedAt) : null,
+                atUtc(reservedAt), fixtures().admin().actor(), fixtures().admin().host());
         jdbc.update("""
-                INSERT INTO analysis_admissions
-                    (admission_id, user_id, analysis_id, input_type, actor_mode, state,
-                     reserved_at, expires_at, accepted_at)
-                VALUES (?, ?, ?, ?, 'STANDARD_SESSION', 'ACCEPTED', ?, ?, ?)
+                INSERT INTO "USR_IDENTIPAT_IA"."TT_ADMISION_ANALISIS"
+                    ("UU_ID_ADMISION", "NU_ID_USUARIO", "UU_ID_ANALISIS", "VC_TIPO_ENTRADA", "VC_MODO_ACTOR", "VC_ESTADO",
+                     "DT_FECHA_RESERVA", "DT_FECHA_EXPIRACION", "DT_FECHA_ADMISION", "VC_USR_INS", "DT_FECHA_INS", "VC_HOST_INS")
+                VALUES (?, ?, ?, ?, 'STANDARD_SESSION', 'ACCEPTED', ?, ?, ?, ?, ?, ?)
                 """, UUID.randomUUID(), user.getUserId(), analysisId, type.name(), atUtc(reservedAt),
-                atUtc(reservedAt.plusSeconds(480)), atUtc(reservedAt));
+                atUtc(reservedAt.plusSeconds(480)), atUtc(reservedAt),
+                fixtures().admin().actor(), atUtc(reservedAt), fixtures().admin().host());
         return analysisId;
     }
 

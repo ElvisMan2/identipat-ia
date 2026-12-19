@@ -1,5 +1,11 @@
 package com.mnk.identipatia;
 
+import com.mnk.identipatia.provisioning.e.EIsolatedDatabase;
+import com.mnk.identipatia.provisioning.e.EV18Fixtures;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.junit.jupiter.api.AfterAll;
+
 import com.mnk.identipatia.dto.PagedResponse;
 import com.mnk.identipatia.dto.UserDTO;
 import com.mnk.identipatia.model.User;
@@ -13,12 +19,8 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -31,14 +33,23 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest
 @ActiveProfiles("test")
-@Testcontainers
 @Transactional
+@org.junit.jupiter.api.parallel.ResourceLock("IDENTIPAT_E_PORT")
 class UserListingIntegrationTest {
+    private static final String FIXTURE_SEARCH = "D5LISTINGFIXTURE";
 
-    @Container
-    @ServiceConnection
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16")
-            .withDatabaseName("identipat_user_listing_test");
+    private static EIsolatedDatabase database;
+
+    @DynamicPropertySource
+    static void provision(DynamicPropertyRegistry registry) throws Exception {
+        database = EIsolatedDatabase.open("user_listing");
+        database.register(registry);
+    }
+
+    @AfterAll
+    static void closeDatabase() { if (database != null) database.close(); }
+
+    private EV18Fixtures fixtures() { return new EV18Fixtures(database); }
 
     @Autowired
     private UserService userService;
@@ -54,7 +65,8 @@ class UserListingIntegrationTest {
                 user("Carlos", "Mendoza", "Ruiz", "10000003", "DNI", "carlos@example.test", "Arquitecto", "STANDARD", "I", 3),
                 user("Elena", "Torres", "Diaz", "CE-2004", "CE", "elena@example.test", "Medica", "ADMIN", "A", 4),
                 user("Bruno", "Silva", "Costa", "10000005", "DNI", "bruno@example.test", "Biologo", "STANDARD", "A", 5),
-                user("Ana", "Abarca", "Soto", "CE-2006", "CE", "ana@example.test", "Docente", "STANDARD", "A", 6)));
+                user("Ana", "Abarca", "Soto", "CE-2006", "CE", "ana@example.test", "Docente", "STANDARD", "A", 6))
+                .stream().map(this::fixtureUser).toList());
     }
 
     @Test
@@ -169,7 +181,7 @@ class UserListingIntegrationTest {
                     "A",
                     7 + index));
         }
-        userRepository.saveAllAndFlush(additionalUsers);
+        userRepository.saveAllAndFlush(additionalUsers.stream().map(this::fixtureUser).toList());
 
         String csv = export(null, null, null, null, "userId,asc");
 
@@ -199,12 +211,12 @@ class UserListingIntegrationTest {
 
     @Test
     void csvExportHonorsAscendingDescendingAndStableUserIdTieBreaker() {
-        User firstTwin = userRepository.saveAndFlush(user(
+        User firstTwin = userRepository.saveAndFlush(fixtureUser(user(
                 "Twin", "First", "User", "TWIN-1", "DNI", "twin1@example.test",
-                "Tester", "STANDARD", "A", 20));
-        User secondTwin = userRepository.saveAndFlush(user(
+                "Tester", "STANDARD", "A", 20)));
+        User secondTwin = userRepository.saveAndFlush(fixtureUser(user(
                 "Twin", "Second", "User", "TWIN-2", "DNI", "twin2@example.test",
-                "Tester", "STANDARD", "A", 21));
+                "Tester", "STANDARD", "A", 21)));
 
         String ascending = export(null, null, null, null, "firstName,asc");
         String descending = export(null, null, null, null, "firstName,desc");
@@ -235,7 +247,7 @@ class UserListingIntegrationTest {
             String doiType,
             String sort) {
         return userService.findAll(UserSearchCriteria.of(
-                page, size, search, userType, status, doiType, sort));
+                page, size, scoped(search), userType, status, doiType, sort));
     }
 
     private String export(
@@ -245,8 +257,18 @@ class UserListingIntegrationTest {
             String doiType,
             String sort) {
         byte[] csv = userService.exportCsv(UserSearchCriteria.forExport(
-                search, userType, status, doiType, sort));
+                scoped(search), userType, status, doiType, sort));
         return new String(csv, StandardCharsets.UTF_8);
+    }
+
+    private static String scoped(String search) {
+        return FIXTURE_SEARCH + (search == null || search.isBlank() ? "" : " " + search);
+    }
+
+    private User fixtureUser(User user) {
+        user.setProfession(user.getProfession() + " " + FIXTURE_SEARCH);
+        return "ADMIN".equals(user.getUserType())
+                ? fixtures().inserted(user) : fixtures().registered(user);
     }
 
     private static User user(

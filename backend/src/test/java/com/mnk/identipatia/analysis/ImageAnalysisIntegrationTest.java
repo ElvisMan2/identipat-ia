@@ -1,5 +1,11 @@
 package com.mnk.identipatia.analysis;
 
+import com.mnk.identipatia.provisioning.e.EIsolatedDatabase;
+import com.mnk.identipatia.provisioning.e.EV18Fixtures;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.junit.jupiter.api.AfterEach;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mnk.identipatia.ai.GenerativeAiProvider;
 import com.mnk.identipatia.ai.model.GenerativeAiResponse;
@@ -20,7 +26,6 @@ import com.mnk.identipatia.analysis.service.ImagePreparationPort;
 import com.mnk.identipatia.analysis.worker.AnalysisAttemptService;
 import com.mnk.identipatia.analysis.worker.AnalysisWorker;
 import com.mnk.identipatia.model.User;
-import com.mnk.identipatia.TestLegalDocumentFixture;
 import com.mnk.identipatia.legal.repository.LegalDocumentHistoryRepository;
 import com.mnk.identipatia.legal.repository.LegalDocumentRepository;
 import com.mnk.identipatia.legal.repository.UserTermsAcceptanceRepository;
@@ -35,7 +40,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.HttpHeaders;
@@ -44,9 +48,6 @@ import org.springframework.mock.web.MockMultipartFile;
 import jakarta.servlet.http.Cookie;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.Instant;
 import java.security.MessageDigest;
@@ -80,15 +81,29 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 })
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
-@Testcontainers
+@org.junit.jupiter.api.parallel.ResourceLock("IDENTIPAT_E_PORT")
+@org.junit.jupiter.api.parallel.Execution(org.junit.jupiter.api.parallel.ExecutionMode.SAME_THREAD)
+@org.springframework.test.annotation.DirtiesContext(classMode = org.springframework.test.annotation.DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 class ImageAnalysisIntegrationTest {
     private static final byte[] ORIGINAL = {(byte) 0x89, 'P', 'N', 'G', 13, 10, 26, 10, 1};
     private static final byte[] NORMALIZED = {(byte) 0x89, 'P', 'N', 'G', 13, 10, 26, 10, 2};
 
-    @Container
-    @ServiceConnection
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16")
-            .withDatabaseName("identipat_image_analysis_test");
+    private static EIsolatedDatabase database;
+    private static final java.util.concurrent.atomic.AtomicInteger SCENARIO =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    @DynamicPropertySource
+    static void provision(DynamicPropertyRegistry registry) throws Exception {
+        database = EIsolatedDatabase.open("image_analysis_" + SCENARIO.incrementAndGet());
+        database.register(registry);
+    }
+
+    @AfterEach
+    void closeDatabase() {
+        if (database != null) { database.close(); database = null; }
+    }
+
+    private EV18Fixtures fixtures() { return new EV18Fixtures(database); }
 
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper mapper;
@@ -118,19 +133,6 @@ class ImageAnalysisIntegrationTest {
 
     @BeforeEach
     void setUp() {
-        jdbc.update("DELETE FROM analysis_idempotency_keys");
-        jdbc.update("DELETE FROM analysis_admissions");
-        jdbc.update("DELETE FROM analysis_report_contexts");
-        jdbc.update("DELETE FROM analysis_results");
-        invocations.deleteAll();
-        images.deleteAll();
-        inputs.deleteAll();
-        analyses.deleteAll();
-        acceptances.deleteAll();
-        consents.deleteAll();
-        sessions.deleteAll();
-        users.deleteAll();
-        TestLegalDocumentFixture.ensureCurrent(legalDocuments, legalHistory);
         reset(provider, aiProperties, preparation);
         when(provider.providerId()).thenReturn("fake");
         when(aiProperties.enabled()).thenReturn(true);
@@ -145,7 +147,7 @@ class ImageAnalysisIntegrationTest {
         admin.setUserType("ADMIN");
         admin.setStatus("A");
         admin.setPassword("unused-for-direct-jwt-test");
-        adminUser = users.saveAndFlush(admin);
+        adminUser = users.saveAndFlush(fixtures().inserted(admin));
         bearer = "Bearer " + jwt.generateToken(admin.getDoi());
     }
 
@@ -173,7 +175,7 @@ class ImageAnalysisIntegrationTest {
         assertThat(images.findById(id).orElseThrow().getOriginalSha256()).isEqualTo(sha256(ORIGINAL));
         assertThat(images.findById(id).orElseThrow().getWidth()).isEqualTo(10);
         assertThat(inputs.findById(id).orElseThrow().getProcessedText()).isEqualTo("contexto");
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM analysis_admissions WHERE state='ACCEPTED'", Long.class))
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM \"USR_IDENTIPAT_IA\".\"TT_ADMISION_ANALISIS\" WHERE \"VC_ESTADO\"='ACCEPTED'", Long.class))
                 .isEqualTo(1L);
         mvc.perform(multipart("/analyses/image").file(image(ORIGINAL))
                         .param("description", "distinto")
@@ -200,7 +202,7 @@ class ImageAnalysisIntegrationTest {
                 .andExpect(jsonPath("$.code").value("IMAGE_DIMENSION_LIMIT_EXCEEDED"));
         assertThat(analyses.count()).isZero();
         assertThat(images.count()).isZero();
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM analysis_admissions WHERE state='RESERVED'", Long.class))
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM \"USR_IDENTIPAT_IA\".\"TT_ADMISION_ANALISIS\" WHERE \"VC_ESTADO\"='RESERVED'", Long.class))
                 .isZero();
     }
 
@@ -227,8 +229,8 @@ class ImageAnalysisIntegrationTest {
                 .andExpect(jsonPath("$.code").value("IMAGE_ANALYSIS_UNAVAILABLE"));
         assertThat(analyses.count()).isZero();
         assertThat(images.count()).isZero();
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM analysis_admissions", Long.class)).isZero();
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM analysis_idempotency_keys", Long.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM \"USR_IDENTIPAT_IA\".\"TT_ADMISION_ANALISIS\"", Long.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM \"USR_IDENTIPAT_IA\".\"TE_IDEMPOTENCIA_ANALISIS\"", Long.class)).isZero();
         verify(preparation, never()).prepare(any(), any());
     }
 
@@ -276,7 +278,7 @@ class ImageAnalysisIntegrationTest {
                         .cookie(browser.session(), browser.csrfCookie())
                         .header("X-XSRF-TOKEN", browser.csrfToken())
                         .contentType("application/json")
-                        .content("{\"contentHash\":\"" + TestLegalDocumentFixture.HASH
+                        .content("{\"contentHash\":\"" + fixtures().currentLegalHash()
                                 + "\",\"decision\":\"ACCEPTED\"}"))
                 .andExpect(status().isOk());
         mvc.perform(multipart("/analyses/image").file(image(ORIGINAL))
@@ -298,18 +300,18 @@ class ImageAnalysisIntegrationTest {
                         .header(HttpHeaders.AUTHORIZATION, bearer))
                 .andExpect(status().isAccepted()).andReturn().getResponse().getContentAsString();
         UUID id = UUID.fromString(mapper.readTree(response).path("analysisId").asText());
-        jdbc.update("UPDATE analyses SET updated_at = ? WHERE analysis_id = ?",
-                java.sql.Timestamp.from(Instant.now().minusSeconds(10)), id);
+        jdbc.update("UPDATE \"USR_IDENTIPAT_IA\".\"TT_ANALISIS\" SET \"DT_ULTIMO_CAMBIO\" = ?, \"VC_USR_UPD\"=?, \"DT_FECHA_UPD\"=clock_timestamp(), \"VC_HOST_UPD\"=? WHERE \"UU_ID_ANALISIS\" = ?",
+                java.sql.Timestamp.from(Instant.now().minusSeconds(10)), fixtures().admin().actor(), fixtures().admin().host(), id);
         assertThat(retention.deleteExpiredTerminalDocuments()).isZero();
         assertThat(images.count()).isEqualTo(1);
         var document = images.findById(id).orElseThrow();
         document.setSha256("a".repeat(64));
-        images.saveAndFlush(document);
+        fixtures().corruptImageShaForNegativeCase(id, document.getSha256());
         Analysis analysis = analyses.findById(id).orElseThrow();
         analysis.setStatus(AnalysisStatus.ANALYZING);
         analysis.setLeaseOwner("image-test-worker");
         analysis.setLeaseUntil(Instant.now().plusSeconds(60));
-        analyses.saveAndFlush(analysis);
+        analyses.saveAndFlush(fixtures().updated(analysis));
         assertThat(attempts.prepare(id, "image-test-worker", provider)).isEmpty();
         assertThat(analyses.findById(id).orElseThrow().getFailureCode())
                 .isEqualTo("IMAGE_DOCUMENT_UNAVAILABLE");
@@ -326,12 +328,12 @@ class ImageAnalysisIntegrationTest {
         var metadata = (com.fasterxml.jackson.databind.node.ObjectNode) input.getSourceMetadata().deepCopy();
         metadata.put("originalMediaType", "image/jpeg");
         input.setSourceMetadata(metadata);
-        inputs.saveAndFlush(input);
+        fixtures().replaceInputMetadataForNegativeCase(id, metadata);
         Analysis analysis = analyses.findById(id).orElseThrow();
         analysis.setStatus(AnalysisStatus.ANALYZING);
         analysis.setLeaseOwner("image-test-worker");
         analysis.setLeaseUntil(Instant.now().plusSeconds(60));
-        analyses.saveAndFlush(analysis);
+        analyses.saveAndFlush(fixtures().updated(analysis));
         assertThat(attempts.prepare(id, "image-test-worker", provider)).isEmpty();
         assertThat(analyses.findById(id).orElseThrow().getFailureCode())
                 .isEqualTo("IMAGE_DOCUMENT_UNAVAILABLE");
@@ -363,7 +365,7 @@ class ImageAnalysisIntegrationTest {
         analysis.setStatus(AnalysisStatus.ANALYZING);
         analysis.setLeaseOwner("image-test-worker");
         analysis.setLeaseUntil(Instant.now().plusSeconds(60));
-        analyses.saveAndFlush(analysis);
+        analyses.saveAndFlush(fixtures().updated(analysis));
         var prepared = attempts.prepare(id, "image-test-worker", provider).orElseThrow();
         assertThat(prepared.request().prompt().reference().promptId())
                 .isEqualTo("intellectual-property-image-analysis");
@@ -386,17 +388,18 @@ class ImageAnalysisIntegrationTest {
         analysis.setFailureMessage("Synthetic terminal state");
         analysis.setLeaseOwner(null);
         analysis.setLeaseUntil(null);
-        analyses.saveAndFlush(analysis);
-        jdbc.update("UPDATE analyses SET updated_at = ? WHERE analysis_id = ?",
-                java.sql.Timestamp.from(Instant.now().minusSeconds(10)), id);
+        analyses.saveAndFlush(fixtures().updated(analysis));
+        jdbc.update("UPDATE \"USR_IDENTIPAT_IA\".\"TT_ANALISIS\" SET \"DT_ULTIMO_CAMBIO\" = ?, \"VC_USR_UPD\"=?, \"DT_FECHA_UPD\"=clock_timestamp(), \"VC_HOST_UPD\"=? WHERE \"UU_ID_ANALISIS\" = ?",
+                java.sql.Timestamp.from(Instant.now().minusSeconds(10)), fixtures().admin().actor(), fixtures().admin().host(), id);
         jdbc.update("""
-                INSERT INTO analysis_pdf_documents
-                    (analysis_id, content, media_type, size_bytes, sha256, created_at)
-                VALUES (?, ?, 'application/pdf', 5, ?, now())
-                """, id, "%PDF-".getBytes(java.nio.charset.StandardCharsets.US_ASCII), "a".repeat(64));
+                INSERT INTO "USR_IDENTIPAT_IA"."TT_DOCUMENTO_PDF_ANALISIS"
+                    ("UU_ID_ANALISIS", "BY_CONTENIDO", "VC_TIPO_MEDIA", "NU_TAMANO_BYTES", "VC_SHA256", "DT_FECHA_INS", "VC_USR_INS", "VC_HOST_INS")
+                VALUES (?, ?, 'application/pdf', 5, ?, now(), ?, ?)
+                """, id, "%PDF-".getBytes(java.nio.charset.StandardCharsets.US_ASCII), "a".repeat(64),
+                fixtures().admin().actor(), fixtures().admin().host());
         assertThat(retention.deleteExpiredTerminalDocuments()).isEqualTo(1);
         assertThat(images.count()).isZero();
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM analysis_pdf_documents", Long.class))
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM \"USR_IDENTIPAT_IA\".\"TT_DOCUMENTO_PDF_ANALISIS\"", Long.class))
                 .isEqualTo(1L);
     }
 
@@ -451,7 +454,7 @@ class ImageAnalysisIntegrationTest {
         standard.setUserType("STANDARD");
         standard.setStatus("A");
         standard.setPassword("unused");
-        users.saveAndFlush(standard);
+        users.saveAndFlush(fixtures().registered(standard));
         var csrfResponse = mvc.perform(get("/standard-session/csrf"))
                 .andExpect(status().isOk()).andReturn();
         Cookie csrfCookie = csrfResponse.getResponse().getCookie("XSRF-TOKEN");

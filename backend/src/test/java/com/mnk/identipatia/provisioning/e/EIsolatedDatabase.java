@@ -1,0 +1,692 @@
+package com.mnk.identipatia.provisioning.e;
+
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mnk.identipatia.audit.TechnicalIdentityProvider;
+import com.mnk.identipatia.provisioning.BootstrapManifest;
+import com.mnk.identipatia.provisioning.BootstrapRunner;
+import com.mnk.identipatia.provisioning.BoundFlywayDataSource;
+import com.mnk.identipatia.provisioning.DbIdentity;
+import com.mnk.identipatia.provisioning.DriverDataSource;
+import com.mnk.identipatia.provisioning.PrivilegePlan;
+import com.mnk.identipatia.provisioning.MigrationIntegrity;
+import com.mnk.identipatia.provisioning.ProvisioningRunner;
+import com.mnk.identipatia.provisioning.ProvisioningTarget;
+import com.mnk.identipatia.provisioning.RuntimeGate;
+import com.mnk.identipatia.provisioning.RuntimeDatabaseChecks;
+import com.mnk.identipatia.provisioning.SchemaContract;
+import org.springframework.mock.env.MockEnvironment;
+import org.springframework.jdbc.datasource.DelegatingDataSource;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.wait.strategy.Wait;
+import org.testcontainers.utility.DockerImageName;
+import com.github.dockerjava.api.model.ExposedPort;
+import com.github.dockerjava.api.model.HostConfig;
+import com.github.dockerjava.api.model.PortBinding;
+import com.github.dockerjava.api.model.Ports;
+import org.flywaydb.core.Flyway;
+
+import javax.sql.DataSource;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.SecureRandom;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Base64;
+import java.util.Map;
+import java.util.Objects;
+
+/**
+ * E-only, operator-approved Testcontainers destination. Not a JUnit extension: callers must
+ * close it, and no static initializer starts Docker. No file in the repository is an approval.
+ */
+public final class EIsolatedDatabase implements AutoCloseable {
+    private static final String CONTROL = "d5_control";
+    private static final String MIGRATOR = "d5_migrator";
+    private static final String RUNTIME = "d5_runtime";
+    private static final ObjectMapper JSON = new ObjectMapper().findAndRegisterModules()
+            .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+            .enable(DeserializationFeature.FAIL_ON_MISSING_CREATOR_PROPERTIES)
+            .enable(DeserializationFeature.FAIL_ON_NULL_CREATOR_PROPERTIES);
+    private static final String CERT = "/tmp/d5-server.crt";
+    private static final String KEY = "/tmp/d5-server.key";
+
+    private final FixedPortPostgres container;
+    private final Path tlsDirectory;
+    private final String runtimeUrl;
+    private final String runtimePassword;
+    private final Path openAuthorization;
+    private final String openSha256;
+    private final DataSource migrator;
+    private final BootstrapManifest manifest;
+    private final ProvisioningTarget target;
+    private final ProvisioningRunner.Receipt receipt;
+    private final boolean contractNegativesChecked;
+
+    private EIsolatedDatabase(FixedPortPostgres container, Path tlsDirectory, String runtimeUrl,
+            String runtimePassword, Path openAuthorization, String openSha256,
+            DataSource migrator, BootstrapManifest manifest,
+            ProvisioningTarget target, ProvisioningRunner.Receipt receipt,
+            boolean contractNegativesChecked) {
+        this.container = container;
+        this.tlsDirectory = tlsDirectory;
+        this.runtimeUrl = runtimeUrl;
+        this.runtimePassword = runtimePassword;
+        this.openAuthorization = openAuthorization;
+        this.openSha256 = openSha256;
+        this.migrator = migrator;
+        this.manifest = manifest;
+        this.target = target;
+        this.receipt = receipt;
+        this.contractNegativesChecked = contractNegativesChecked;
+    }
+
+    public static EIsolatedDatabase open(String scenario) throws Exception {
+        return open(scenario, false);
+    }
+
+    static EIsolatedDatabase openContract(String scenario) throws Exception {
+        return open(scenario, true);
+    }
+
+    private static EIsolatedDatabase open(String scenario, boolean contractNegatives) throws Exception {
+        if (scenario == null || !scenario.matches("[a-z0-9_]{1,32}"))
+            throw new IllegalArgumentException("Scenario identifier required");
+        int port = Integer.parseInt(required("IDENTIPAT_E_PORT"));
+        if (port < 1024 || port > 65535) throw new IllegalArgumentException("Invalid E port");
+        Path approvals = externalDirectory(required("IDENTIPAT_E_APPROVAL_DIR")).resolve(scenario);
+        Path digests = externalDirectory(required("IDENTIPAT_E_DIGEST_DIR")).resolve(scenario);
+        if (!Files.isDirectory(approvals)) throw new IllegalArgumentException("External E directory missing");
+        if (!Files.isDirectory(digests) || approvals.startsWith(digests) || digests.startsWith(approvals))
+            throw new IllegalArgumentException("E digest custody must be separate");
+        approvals = externalDirectory(approvals.toString());
+        digests = externalDirectory(digests.toString());
+
+        String controlPassword = randomPassword();
+        String migratorPassword = randomPassword();
+        String runtimePassword = randomPassword();
+        Path tlsDirectory = Files.createTempDirectory("identipat-d5-tls-");
+        FixedPortPostgres container = new FixedPortPostgres(port, controlPassword);
+        try {
+            container.start();
+            if (container.getMappedPort(port) != port || !localHost(container.getHost()))
+                throw new IllegalStateException("Testcontainers endpoint is not local and exact");
+            Path rootCertificate = tlsDirectory.resolve("root.crt");
+            container.copyFileFromContainer(CERT, rootCertificate.toString());
+            String maintenanceUrl = jdbc(container.getHost(), port, "postgres", rootCertificate);
+            DataSource control = new DriverDataSource(maintenanceUrl, CONTROL, controlPassword);
+            DbIdentity observed;
+            try (Connection c = control.getConnection()) {
+                observed = DbIdentity.read(c);
+                if (!"postgres".equals(observed.database()) || !CONTROL.equals(observed.user())
+                        || observed.port() != port || observed.serverVersion() < 160000
+                        || observed.serverVersion() >= 170000 || observed.recovery()
+                        || !observed.directRole())
+                    throw new IllegalStateException("Isolated maintenance identity differs");
+            }
+            // The operator approves the exact observation through a separate channel. The
+            // process never computes an approval digest or fills target/manifest/open JSON.
+            observation(approvals, "01-target-observation.json", Map.of(
+                    "scenario", scenario, "host", container.getHost(), "port", port,
+                    "serverAddress", observed.address(), "controlRole", CONTROL,
+                    "migratorRole", MIGRATOR, "runtimeRole", RUNTIME));
+            Approved<ProvisioningTarget> approvedTarget = approved(approvals, digests,
+                    "target.json", "target.sha256", ProvisioningTarget.class);
+            ProvisioningTarget target = approvedTarget.value();
+            if (!"E_ISOLATED".equals(target.environment()) || !localHost(target.host())
+                    || target.port() != port || !target.host().equals(container.getHost())
+                    || !target.expectedServerAddress().equals(observed.address())
+                    || !"postgres".equals(target.maintenanceDatabase())
+                    || !CONTROL.equals(target.controlRole()) || !MIGRATOR.equals(target.migratorRole())
+                    || !RUNTIME.equals(target.runtimeRole())
+                    || !target.database().matches("d5_[a-z0-9_]{1,40}"))
+                throw new IllegalStateException("Approved target differs from isolated container");
+            try (Connection c = control.getConnection(); Statement s = c.createStatement()) {
+                // Test-only roles; generated secrets never enter source, logs or observation.
+                s.execute("CREATE ROLE " + ProvisioningTarget.identifier(MIGRATOR)
+                        + " LOGIN PASSWORD '" + migratorPassword + "'");
+                s.execute("CREATE ROLE " + ProvisioningTarget.identifier(RUNTIME)
+                        + " LOGIN PASSWORD '" + runtimePassword + "'");
+            }
+            DataSource migrator = new DriverDataSource(jdbc(target.host(), port,
+                    target.database(), rootCertificate), MIGRATOR, migratorPassword);
+            ProvisioningRunner.Receipt receipt = new ProvisioningRunner(target, control, migrator).create();
+            try (Connection c = migrator.getConnection()) {
+                DbIdentity.read(c).require(target, MIGRATOR, receipt.oid());
+                SchemaContract.requireMigrated(c, true);
+            }
+            observation(approvals, "02-provisioned-observation.json", Map.of(
+                    "scenario", scenario, "operationId", receipt.operationId().toString(),
+                    "database", receipt.database(), "oid", receipt.oid(), "address", receipt.address(),
+                    "port", receipt.port(), "startedAt", receipt.startedAt().toString()));
+            Approved<BootstrapManifest> approvedManifest = approved(approvals, digests,
+                    "manifest.json", "manifest.sha256", BootstrapManifest.class);
+            if (!approvedManifest.value().fixture())
+                throw new IllegalArgumentException("E manifest must declare fixture=true");
+            char[] adminSecret = externalSecret(approvals.resolve("admin-password.txt"));
+            try {
+                BootstrapRunner bootstrap = new BootstrapRunner(target, migrator,
+                        TechnicalIdentityProvider.fromEnvironment(), Clock.systemUTC());
+                if (contractNegatives) {
+                    expectRejection(() -> bootstrap.apply(receipt, approvedManifest.value(),
+                            approvedManifest.bytes(), "0".repeat(64), adminSecret.clone()));
+                    try (Connection c = migrator.getConnection()) {
+                        SchemaContract.requireMigrated(c, true);
+                    }
+                    try (Connection c = migrator.getConnection(); Statement s = c.createStatement()) {
+                        DbIdentity.read(c).require(target, MIGRATOR, receipt.oid());
+                        s.execute("""
+                                CREATE FUNCTION "USR_IDENTIPAT_IA".d5_reject_partial_bootstrap()
+                                RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+                                  RAISE EXCEPTION 'synthetic partial bootstrap failure';
+                                END $$
+                                """);
+                        s.execute("""
+                                CREATE TRIGGER d5_reject_partial_bootstrap
+                                BEFORE INSERT ON "USR_IDENTIPAT_IA"."TC_GUIA_PROTECCION"
+                                FOR EACH ROW EXECUTE FUNCTION
+                                "USR_IDENTIPAT_IA".d5_reject_partial_bootstrap()
+                                """);
+                    }
+                    try {
+                        expectRejectionContaining(() -> bootstrap.apply(receipt,
+                                approvedManifest.value(), approvedManifest.bytes(),
+                                approvedManifest.sha256(), adminSecret.clone()),
+                                "synthetic partial bootstrap failure");
+                        try (Connection c = migrator.getConnection()) {
+                            SchemaContract.requireMigrated(c, true);
+                        }
+                    } finally {
+                        try (Connection c = migrator.getConnection(); Statement s = c.createStatement()) {
+                            DbIdentity.read(c).require(target, MIGRATOR, receipt.oid());
+                            s.execute("DROP TRIGGER IF EXISTS d5_reject_partial_bootstrap ON "
+                                    + "\"USR_IDENTIPAT_IA\".\"TC_GUIA_PROTECCION\"");
+                            s.execute("DROP FUNCTION IF EXISTS "
+                                    + "\"USR_IDENTIPAT_IA\".d5_reject_partial_bootstrap()");
+                        }
+                    }
+                }
+                if (!bootstrap.apply(receipt, approvedManifest.value(), approvedManifest.bytes(),
+                        approvedManifest.sha256(), adminSecret.clone()))
+                    throw new IllegalStateException("Fresh E destination was already bootstrapped");
+                String reportSequenceBeforeNoOp;
+                String userSequenceBeforeNoOp;
+                try (Connection c = migrator.getConnection()) {
+                    DbIdentity.read(c).require(target, MIGRATOR, receipt.oid());
+                    reportSequenceBeforeNoOp = sequenceState(c,
+                            "\"USR_IDENTIPAT_IA\".\"SEQ_TG_AVISO_REP_NU_VERSION\"");
+                    userSequenceBeforeNoOp = sequenceState(c,
+                            "\"USR_IDENTIPAT_IA\".\"SEQ_TM_USUARIO_NU_ID_USUARIO\"");
+                }
+                if (bootstrap.apply(receipt, approvedManifest.value(), approvedManifest.bytes(),
+                        approvedManifest.sha256(), adminSecret.clone()))
+                    throw new IllegalStateException("Identical E bootstrap was not a no-op");
+                try (Connection c = migrator.getConnection()) {
+                    DbIdentity.read(c).require(target, MIGRATOR, receipt.oid());
+                    if (!reportSequenceBeforeNoOp.equals(sequenceState(c,
+                            "\"USR_IDENTIPAT_IA\".\"SEQ_TG_AVISO_REP_NU_VERSION\""))
+                            || !userSequenceBeforeNoOp.equals(sequenceState(c,
+                            "\"USR_IDENTIPAT_IA\".\"SEQ_TM_USUARIO_NU_ID_USUARIO\"")))
+                        throw new IllegalStateException("E bootstrap no-op consumed a sequence");
+                }
+                if (contractNegatives) {
+                    char[] wrong = randomPassword().toCharArray();
+                    try {
+                        expectRejection(() -> bootstrap.apply(receipt, approvedManifest.value(),
+                                approvedManifest.bytes(), approvedManifest.sha256(), wrong));
+                    } finally {
+                        java.util.Arrays.fill(wrong, '\0');
+                    }
+                    try (Connection c = migrator.getConnection()) {
+                        RuntimeDatabaseChecks.requireContent(c);
+                    }
+                }
+                PrivilegePlan privileges = new PrivilegePlan(target, migrator);
+                privileges.prepare(receipt);
+                if (contractNegatives) {
+                    try (Connection c = migrator.getConnection()) {
+                        if (runtimeCanConnect(c, target.database()))
+                            throw new IllegalStateException("Runtime CONNECT opened before authorization");
+                    }
+                }
+                observation(approvals, "03-open-observation.json", Map.of(
+                        "scenario", scenario, "operationId", receipt.operationId().toString(),
+                        "database", receipt.database(), "oid", receipt.oid(), "address", receipt.address(),
+                        "port", receipt.port(), "manifestSha256", approvedManifest.sha256()));
+                Approved<PrivilegePlan.OpenAuthorization> approvedOpen = approved(approvals, digests,
+                        "open.json", "open.sha256", PrivilegePlan.OpenAuthorization.class);
+                if (contractNegatives) {
+                    var valid = approvedOpen.value();
+                    var wrongOid = new PrivilegePlan.OpenAuthorization(valid.operationId(),
+                            valid.environment(), valid.database(), valid.oid() + 1,
+                            valid.address(), valid.port(), valid.runtimeRole(),
+                            valid.bootstrapManifestSha256(), valid.approvalReference());
+                    expectRejection(() -> privileges.open(receipt, wrongOid,
+                            approvedManifest.value(), approvedManifest.bytes(),
+                            approvedManifest.sha256(), adminSecret.clone()));
+                    try (Connection c = migrator.getConnection()) {
+                        if (runtimeCanConnect(c, target.database()))
+                            throw new IllegalStateException("Failed opening granted CONNECT");
+                    }
+                }
+                privileges.open(receipt, approvedOpen.value(), approvedManifest.value(),
+                        approvedManifest.bytes(), approvedManifest.sha256(), adminSecret.clone());
+                String runtimeUrl = jdbc(target.host(), port, target.database(), rootCertificate);
+                try (Connection c = new DriverDataSource(runtimeUrl, RUNTIME, runtimePassword).getConnection()) {
+                    DbIdentity.read(c).require(target, RUNTIME, receipt.oid());
+                }
+                MockEnvironment gateEnvironment = new MockEnvironment()
+                        .withProperty("IDENTIPAT_OPEN_AUTH_PATH", approvals.resolve("open.json").toString())
+                        .withProperty("IDENTIPAT_OPEN_AUTH_SHA256", approvedOpen.sha256())
+                        .withProperty("IDENTIPAT_ENV", "E_ISOLATED")
+                        .withProperty("spring.datasource.driver-class-name", "org.postgresql.Driver")
+                        .withProperty("spring.datasource.url", runtimeUrl)
+                        .withProperty("spring.datasource.username", RUNTIME)
+                        .withProperty("spring.datasource.password", runtimePassword);
+                RuntimeGate.requireReady(gateEnvironment);
+                return new EIsolatedDatabase(container, tlsDirectory, runtimeUrl,
+                        runtimePassword, approvals.resolve("open.json"), approvedOpen.sha256(),
+                        migrator, approvedManifest.value(), target, receipt, contractNegatives);
+            } finally {
+                java.util.Arrays.fill(adminSecret, '\0');
+            }
+        } catch (Exception failure) {
+            container.stop();
+            deleteTls(tlsDirectory);
+            throw failure;
+        }
+    }
+
+    /** Pericial V17 staging only; the production runner deliberately remains fixed at V18. */
+    public static StagedV17 stageV17(String scenario) throws Exception {
+        if (scenario == null || !scenario.matches("e02_[a-z0-9_]{1,27}"))
+            throw new IllegalArgumentException("E02 scenario identifier required");
+        int port = Integer.parseInt(required("IDENTIPAT_E_PORT"));
+        if (port < 1024 || port > 65535) throw new IllegalArgumentException("Invalid E port");
+        Path approvals = externalDirectory(required("IDENTIPAT_E_APPROVAL_DIR")).resolve(scenario);
+        Path digests = externalDirectory(required("IDENTIPAT_E_DIGEST_DIR")).resolve(scenario);
+        if (!Files.isDirectory(approvals) || !Files.isDirectory(digests))
+            throw new IllegalArgumentException("External E02 approval directories required");
+        approvals = externalDirectory(approvals.toString());
+        digests = externalDirectory(digests.toString());
+        if (approvals.startsWith(digests) || digests.startsWith(approvals))
+            throw new IllegalArgumentException("E02 digest custody must be separate");
+        String controlPassword = randomPassword();
+        String migratorPassword = randomPassword();
+        String runtimePassword = randomPassword();
+        Path tlsDirectory = Files.createTempDirectory("identipat-d5-e02-tls-");
+        FixedPortPostgres container = new FixedPortPostgres(port, controlPassword);
+        try {
+            container.start();
+            if (container.getMappedPort(port) != port || !localHost(container.getHost()))
+                throw new IllegalStateException("E02 endpoint is not local and exact");
+            Path certificate = tlsDirectory.resolve("root.crt");
+            container.copyFileFromContainer(CERT, certificate.toString());
+            DataSource control = new DriverDataSource(jdbc(container.getHost(), port,
+                    "postgres", certificate), CONTROL, controlPassword);
+            DbIdentity observed;
+            try (Connection c = control.getConnection()) {
+                observed = DbIdentity.read(c);
+                if (!"postgres".equals(observed.database()) || !CONTROL.equals(observed.user())
+                        || observed.port() != port || observed.serverVersion() < 160000
+                        || observed.serverVersion() >= 170000 || observed.recovery()
+                        || !observed.directRole())
+                    throw new IllegalStateException("E02 maintenance identity differs");
+            }
+            observation(approvals, "01-target-observation.json", Map.of(
+                    "scenario", scenario, "host", container.getHost(), "port", port,
+                    "serverAddress", observed.address(), "controlRole", CONTROL,
+                    "migratorRole", MIGRATOR, "runtimeRole", RUNTIME));
+            ProvisioningTarget target = approved(approvals, digests,
+                    "target.json", "target.sha256", ProvisioningTarget.class).value();
+            if (!"E_ISOLATED".equals(target.environment()) || !localHost(target.host())
+                    || target.port() != port || !target.host().equals(container.getHost())
+                    || !target.expectedServerAddress().equals(observed.address())
+                    || !"postgres".equals(target.maintenanceDatabase())
+                    || !CONTROL.equals(target.controlRole()) || !MIGRATOR.equals(target.migratorRole())
+                    || !RUNTIME.equals(target.runtimeRole())
+                    || !target.database().matches("d5_[a-z0-9_]{1,40}"))
+                throw new IllegalStateException("Approved E02 target differs");
+            try (Connection c = control.getConnection(); Statement s = c.createStatement()) {
+                s.execute("CREATE ROLE " + ProvisioningTarget.identifier(MIGRATOR)
+                        + " LOGIN PASSWORD '" + migratorPassword + "'");
+                s.execute("CREATE ROLE " + ProvisioningTarget.identifier(RUNTIME)
+                        + " LOGIN PASSWORD '" + runtimePassword + "'");
+                try (PreparedStatement lock = c.prepareStatement(
+                        "SELECT pg_advisory_lock(hashtextextended(?, 0))")) {
+                    lock.setString(1, target.database()); lock.execute();
+                }
+                try {
+                    try (PreparedStatement exists = c.prepareStatement(
+                            "SELECT count(*) FROM pg_database WHERE datname=?")) {
+                        exists.setString(1, target.database());
+                        try (ResultSet rows = exists.executeQuery()) {
+                            rows.next();
+                            if (rows.getLong(1) != 0)
+                                throw new IllegalStateException("E02 destination already exists");
+                        }
+                    }
+                    String db = ProvisioningTarget.identifier(target.database());
+                    s.execute("CREATE DATABASE " + db + " WITH TEMPLATE template0 OWNER "
+                            + ProvisioningTarget.identifier(MIGRATOR) + " ALLOW_CONNECTIONS false");
+                    s.execute("REVOKE ALL ON DATABASE " + db + " FROM PUBLIC");
+                    s.execute("GRANT CONNECT ON DATABASE " + db + " TO "
+                            + ProvisioningTarget.identifier(MIGRATOR));
+                    s.execute("ALTER DATABASE " + db + " WITH ALLOW_CONNECTIONS true");
+                } finally {
+                    try (PreparedStatement unlock = c.prepareStatement(
+                            "SELECT pg_advisory_unlock(hashtextextended(?, 0))")) {
+                        unlock.setString(1, target.database()); unlock.execute();
+                    }
+                }
+            }
+            DataSource migrator = new DriverDataSource(jdbc(target.host(), port,
+                    target.database(), certificate), MIGRATOR, migratorPassword);
+            long oid;
+            Instant startedAt;
+            try (Connection c = migrator.getConnection()) {
+                DbIdentity identity = DbIdentity.read(c);
+                oid = identity.oid();
+                identity.require(target, MIGRATOR, oid);
+                SchemaContract.requireFresh(c);
+                startedAt = identity.databaseTime();
+            }
+            DataSource bound = new BoundFlywayDataSource(migrator, target, oid, startedAt.toString());
+            Flyway flyway = stagedFlyway(bound, "17");
+            MigrationIntegrity.require(flyway.info().all());
+            flyway.migrate();
+            flyway.validate();
+            try (Connection c = migrator.getConnection(); Statement s = c.createStatement();
+                 ResultSet rows = s.executeQuery("SELECT count(*) FROM public.flyway_schema_history "
+                         + "WHERE success AND version ~ '^([1-9]|1[0-7])$'")) {
+                DbIdentity.read(c).require(target, MIGRATOR, oid);
+                rows.next();
+                if (rows.getLong(1) != 17)
+                    throw new IllegalStateException("E02 V17 history incomplete");
+            }
+            return new StagedV17(container, tlsDirectory, target, migrator, control, oid, startedAt);
+        } catch (Exception failure) {
+            container.stop();
+            deleteTls(tlsDirectory);
+            throw failure;
+        }
+    }
+
+    private static Flyway stagedFlyway(DataSource source, String version) {
+        return Flyway.configure().locations("classpath:db/migration")
+                .defaultSchema("public").schemas("public").table("flyway_schema_history")
+                .validateOnMigrate(true).baselineOnMigrate(false).cleanDisabled(true)
+                .outOfOrder(false).target(version).dataSource(source).load();
+    }
+
+    public static final class StagedV17 implements AutoCloseable {
+        private final FixedPortPostgres container;
+        private final Path tlsDirectory;
+        private final ProvisioningTarget target;
+        private final DataSource migrator;
+        private final DataSource control;
+        private final long oid;
+        private final Instant startedAt;
+
+        private StagedV17(FixedPortPostgres container, Path tlsDirectory, ProvisioningTarget target,
+                DataSource migrator, DataSource control, long oid, Instant startedAt) {
+            this.container = container; this.tlsDirectory = tlsDirectory; this.target = target;
+            this.migrator = migrator; this.control = control; this.oid = oid; this.startedAt = startedAt;
+        }
+
+        public Connection migratorConnection() throws SQLException {
+            Connection c = migrator.getConnection();
+            try {
+                DbIdentity.read(c).require(target, MIGRATOR, oid);
+                return c;
+            } catch (SQLException failure) {
+                c.close(); throw failure;
+            }
+        }
+
+        public Connection controlConnection() throws SQLException { return control.getConnection(); }
+        public ProvisioningTarget target() { return target; }
+
+        public void attemptV18(boolean bind, String overrideGuc, String overrideValue) throws Exception {
+            DataSource source = bind ? new BoundFlywayDataSource(
+                    migrator, target, oid, startedAt.toString()) : migrator;
+            if (overrideGuc != null) source = new GucOverrideDataSource(source, overrideGuc, overrideValue);
+            Flyway flyway = stagedFlyway(source, "18");
+            MigrationIntegrity.require(flyway.info().all());
+            flyway.migrate();
+        }
+
+        public void attemptV18Against(ProvisioningTarget claimedTarget) throws Exception {
+            DataSource source = new BoundFlywayDataSource(
+                    migrator, claimedTarget, oid, startedAt.toString());
+            Flyway flyway = stagedFlyway(source, "18");
+            MigrationIntegrity.require(flyway.info().all());
+            flyway.migrate();
+        }
+
+        @Override public void close() {
+            container.stop();
+            deleteTls(tlsDirectory);
+        }
+    }
+
+    private static final class GucOverrideDataSource extends DelegatingDataSource {
+        private final String key;
+        private final String value;
+        private GucOverrideDataSource(DataSource source, String key, String value) {
+            super(source); this.key = key; this.value = value;
+        }
+        @Override public Connection getConnection() throws SQLException {
+            Connection c = super.getConnection();
+            try (PreparedStatement p = c.prepareStatement("SELECT pg_catalog.set_config(?, ?, false)")) {
+                p.setString(1, key); p.setString(2, value); p.execute();
+                return c;
+            } catch (SQLException failure) {
+                c.close(); throw failure;
+            }
+        }
+    }
+
+    public String runtimeUrl() { return runtimeUrl; }
+    public String runtimeUsername() { return RUNTIME; }
+    public String runtimePassword() { return runtimePassword; }
+    public ProvisioningTarget target() { return target; }
+    public ProvisioningRunner.Receipt receipt() { return receipt; }
+    public BootstrapManifest manifest() { return manifest; }
+    boolean contractNegativesChecked() { return contractNegativesChecked; }
+    DataSource migratorDataSource() { return migrator; }
+    Connection migratorConnection() throws SQLException { return migrator.getConnection(); }
+    public Connection runtimeConnection() throws SQLException {
+        return new DriverDataSource(runtimeUrl, RUNTIME, runtimePassword).getConnection();
+    }
+
+    public void register(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", this::runtimeUrl);
+        registry.add("spring.datasource.username", this::runtimeUsername);
+        registry.add("spring.datasource.password", this::runtimePassword);
+        registry.add("IDENTIPAT_OPEN_AUTH_PATH", () -> openAuthorization.toString());
+        registry.add("IDENTIPAT_OPEN_AUTH_SHA256", () -> openSha256);
+        registry.add("IDENTIPAT_ENV", () -> "E_ISOLATED");
+    }
+
+    MockEnvironment approvedGateEnvironment() {
+        return new MockEnvironment()
+                .withProperty("IDENTIPAT_OPEN_AUTH_PATH", openAuthorization.toString())
+                .withProperty("IDENTIPAT_OPEN_AUTH_SHA256", openSha256)
+                .withProperty("IDENTIPAT_ENV", "E_ISOLATED")
+                .withProperty("spring.datasource.driver-class-name", "org.postgresql.Driver")
+                .withProperty("spring.datasource.url", runtimeUrl)
+                .withProperty("spring.datasource.username", RUNTIME)
+                .withProperty("spring.datasource.password", runtimePassword);
+    }
+
+    @Override public void close() {
+        container.stop();
+        deleteTls(tlsDirectory);
+    }
+
+    private static String jdbc(String host, int port, String database, Path certificate) {
+        return "jdbc:postgresql://" + host + ":" + port + "/" + database
+                + "?sslmode=verify-full&targetServerType=primary&sslrootcert="
+                + URLEncoder.encode(certificate.toAbsolutePath().toString(), StandardCharsets.UTF_8);
+    }
+
+    private static boolean localHost(String host) {
+        return "localhost".equals(host) || "127.0.0.1".equals(host);
+    }
+
+    private static String required(String key) {
+        String value = System.getenv(key);
+        if (value == null || value.isBlank()) throw new IllegalStateException("Missing external E input: " + key);
+        return value;
+    }
+
+    private static Path externalDirectory(String value) throws Exception {
+        Path directory = Path.of(value).toRealPath();
+        Path workspace = repositoryRoot();
+        if (directory.startsWith(workspace) || workspace.startsWith(directory))
+            throw new IllegalArgumentException("E approvals must be outside the repository");
+        return directory;
+    }
+
+    private static char[] externalSecret(Path path) throws Exception {
+        waitFor(path);
+        requireExternalFile(path);
+        String secret = Files.readString(path, StandardCharsets.UTF_8).strip();
+        if (secret.length() < 12) throw new IllegalArgumentException("External ADMIN secret required");
+        return secret.toCharArray();
+    }
+
+    private static <T> Approved<T> approved(Path directory, Path digestDirectory, String file, String digestFile,
+            Class<T> type) throws Exception {
+        Path document = directory.resolve(file);
+        Path digest = digestDirectory.resolve(digestFile);
+        waitFor(document);
+        waitFor(digest);
+        requireExternalFile(document);
+        requireExternalFile(digest);
+        byte[] raw = Files.readAllBytes(document);
+        String expected = Files.readString(digest, StandardCharsets.US_ASCII).strip().toLowerCase();
+        if (!expected.matches("[0-9a-f]{64}") || !BootstrapManifest.sha(raw).equals(expected))
+            throw new IllegalArgumentException("External E approval digest mismatch: " + file);
+        return new Approved<>(JSON.readValue(raw, type), raw, expected);
+    }
+
+    private static void waitFor(Path path) throws Exception {
+        Instant deadline = Instant.now().plus(Duration.ofMinutes(5));
+        while (!Files.isRegularFile(path)) {
+            if (Instant.now().isAfter(deadline))
+                throw new IllegalStateException("External E file not supplied: " + path.getFileName());
+            Thread.sleep(250);
+        }
+    }
+
+    private static void requireExternalFile(Path path) throws Exception {
+        Path workspace = repositoryRoot();
+        Path actual = path.toRealPath();
+        if (Files.isSymbolicLink(path) || actual.startsWith(workspace) || workspace.startsWith(actual))
+            throw new IllegalArgumentException("E input must be a regular external file");
+    }
+
+    private static Path repositoryRoot() throws Exception {
+        Path current = Path.of(Objects.requireNonNull(System.getProperty("user.dir"))).toRealPath();
+        for (Path path = current; path != null; path = path.getParent()) {
+            if (Files.isDirectory(path.resolve(".git"))) return path;
+        }
+        return current;
+    }
+
+    private static void observation(Path directory, String file, Map<String, ?> values) throws Exception {
+        Files.write(directory.resolve(file), JSON.writeValueAsBytes(values),
+                java.nio.file.StandardOpenOption.CREATE_NEW);
+    }
+
+    private static String randomPassword() {
+        byte[] random = new byte[32];
+        new SecureRandom().nextBytes(random);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(random);
+    }
+
+    private static String sequenceState(Connection c, String sequence) throws SQLException {
+        try (Statement s = c.createStatement();
+             ResultSet rows = s.executeQuery("SELECT last_value, is_called FROM " + sequence)) {
+            if (!rows.next()) throw new SQLException("Missing E sequence " + sequence);
+            return rows.getLong(1) + ":" + rows.getBoolean(2);
+        }
+    }
+
+    private static boolean runtimeCanConnect(Connection c, String database) throws SQLException {
+        try (PreparedStatement p = c.prepareStatement(
+                "SELECT has_database_privilege(?, ?, 'CONNECT')")) {
+            p.setString(1, RUNTIME); p.setString(2, database);
+            try (ResultSet rows = p.executeQuery()) {
+                rows.next(); return rows.getBoolean(1);
+            }
+        }
+    }
+
+    private static void expectRejection(CheckedAction action) throws Exception {
+        try {
+            action.run();
+        } catch (Exception expected) {
+            return;
+        }
+        throw new IllegalStateException("D.4 negative contract unexpectedly succeeded");
+    }
+
+    private static void expectRejectionContaining(CheckedAction action, String marker) throws Exception {
+        try {
+            action.run();
+        } catch (Exception expected) {
+            if (expected.getMessage() != null && expected.getMessage().contains(marker)) return;
+            throw expected;
+        }
+        throw new IllegalStateException("Expected isolated failure did not occur");
+    }
+
+    @FunctionalInterface private interface CheckedAction { void run() throws Exception; }
+
+    private static void deleteTls(Path directory) {
+        try {
+            Files.deleteIfExists(directory.resolve("root.crt"));
+            Files.deleteIfExists(directory);
+        } catch (Exception ignored) { /* Testcontainers destination is already stopped. */ }
+    }
+
+    private record Approved<T>(T value, byte[] bytes, String sha256) {}
+
+    private static final class FixedPortPostgres extends GenericContainer<FixedPortPostgres> {
+        FixedPortPostgres(int port, String controlPassword) {
+            super(DockerImageName.parse("postgres:16"));
+            withExposedPorts(port);
+            withCreateContainerCmdModifier(command -> {
+                HostConfig host = command.getHostConfig() == null
+                        ? HostConfig.newHostConfig() : command.getHostConfig();
+                command.withHostConfig(host.withPortBindings(new PortBinding(
+                        Ports.Binding.bindIpAndPort("127.0.0.1", port), ExposedPort.tcp(port))));
+            });
+            withEnv("POSTGRES_USER", CONTROL);
+            withEnv("POSTGRES_PASSWORD", controlPassword);
+            withEnv("POSTGRES_DB", "postgres");
+            withEnv("PGPORT", Integer.toString(port));
+            String script = "openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 1 "
+                    + "-keyout " + KEY + " -out " + CERT + " -subj /CN=localhost "
+                    + "-addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' >/dev/null 2>&1 "
+                    + "&& chown postgres:postgres " + KEY + " " + CERT
+                    + " && chmod 600 " + KEY
+                    + " && exec docker-entrypoint.sh postgres -p " + port
+                    + " -c ssl=on -c ssl_cert_file=" + CERT + " -c ssl_key_file=" + KEY;
+            withCommand("bash", "-ec", script);
+            waitingFor(Wait.forListeningPort().withStartupTimeout(Duration.ofMinutes(2)));
+        }
+    }
+}

@@ -1,5 +1,11 @@
 package com.mnk.identipatia.reporting;
 
+import com.mnk.identipatia.provisioning.e.EIsolatedDatabase;
+import com.mnk.identipatia.provisioning.e.EV18Fixtures;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.junit.jupiter.api.AfterEach;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mnk.identipatia.analysis.model.Analysis;
@@ -20,12 +26,10 @@ import com.mnk.identipatia.reporting.service.ReportDisclaimerService;
 import com.mnk.identipatia.service.JwtService;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.text.PDFTextStripper;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -34,9 +38,6 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.Instant;
 import java.util.List;
@@ -56,14 +57,27 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
-@Testcontainers
+@org.junit.jupiter.api.parallel.ResourceLock("IDENTIPAT_E_PORT")
+@org.junit.jupiter.api.parallel.Execution(org.junit.jupiter.api.parallel.ExecutionMode.SAME_THREAD)
+@org.springframework.test.annotation.DirtiesContext(classMode = org.springframework.test.annotation.DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 class ReportingIntegrationTest {
-    private static final UUID SEED_ID = UUID.fromString("00000000-0000-0000-0000-000000000001");
 
-    @Container
-    @ServiceConnection
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16")
-            .withDatabaseName("identipat_reporting_test");
+    private static EIsolatedDatabase database;
+    private static final java.util.concurrent.atomic.AtomicInteger SCENARIO =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    @DynamicPropertySource
+    static void provision(DynamicPropertyRegistry registry) throws Exception {
+        database = EIsolatedDatabase.open("reporting_" + SCENARIO.incrementAndGet());
+        database.register(registry);
+    }
+
+    @AfterEach
+    void closeDatabase() {
+        if (database != null) { database.close(); database = null; }
+    }
+
+    private EV18Fixtures fixtures() { return new EV18Fixtures(database); }
 
     @Autowired MockMvc mockMvc;
     @Autowired ObjectMapper objectMapper;
@@ -78,34 +92,24 @@ class ReportingIntegrationTest {
     @Autowired TransactionTemplate transactionTemplate;
     @Autowired JwtService jwtService;
 
-    @BeforeEach
-    void resetDatabase() {
-        jdbc.update("delete from analysis_report_contexts");
-        jdbc.update("delete from analysis_results");
-        jdbc.update("delete from ai_invocations");
-        jdbc.update("delete from analysis_inputs");
-        jdbc.update("delete from analyses");
-        jdbc.update("delete from report_disclaimers where disclaimer_id <> ?", SEED_ID);
-        jdbc.update("update report_disclaimers set status='ACTIVE', retired_at=null where disclaimer_id=?", SEED_ID);
-        jdbc.queryForObject("select setval('report_disclaimer_version_seq', 1, true)", Long.class);
-        userRepository.deleteAll();
-    }
-
     @Test
     void migrationSeedsSystemDisclaimerAndEnforcesSingleActiveAndForeignKeys() {
-        var seed = disclaimerRepository.findById(SEED_ID).orElseThrow();
-        assertThat(seed.getVersion()).isEqualTo(1);
+        var seed = disclaimerRepository.findById(fixtures().initialDisclaimerId()).orElseThrow();
+        assertThat(seed.getVersion()).isEqualTo(database.manifest().disclaimer().version());
         assertThat(seed.getStatus()).isEqualTo(ReportDisclaimerStatus.ACTIVE);
         assertThat(seed.getCreatedBy()).isNull();
         assertThat(seed.getActivatedBy()).isNull();
         assertThat(seed.getContentSha256())
-                .isEqualTo("4ec5ec3db0098b29667c1e3ba03359bfc1bc46542b0931dfb19937775e128967");
-        assertThat(jdbc.queryForObject("select count(*) from report_disclaimers where status='ACTIVE'", Integer.class))
+                .isEqualTo(database.manifest().disclaimer().sha256());
+        assertThat(jdbc.queryForObject("select count(*) from \"USR_IDENTIPAT_IA\".\"TG_AVISO_REPORTE\" where \"VC_ESTADO\"='ACTIVE'", Integer.class))
                 .isEqualTo(1);
         assertThat(org.assertj.core.api.Assertions.catchThrowable(() -> jdbc.update("""
-                insert into analysis_report_contexts(analysis_id, disclaimer_id, report_version, created_at)
-                values (?, ?, 'diagnostic-report/1.0', current_timestamp)
-                """, UUID.randomUUID(), UUID.randomUUID()))).isNotNull();
+                insert into "USR_IDENTIPAT_IA"."TT_CONTEXTO_REPORTE"
+                ("UU_ID_ANALISIS", "UU_ID_AVISO", "VC_VERSION_REPORTE", "DT_FECHA_INS",
+                 "VC_USR_INS", "VC_HOST_INS")
+                values (?, ?, 'diagnostic-report/1.0', current_timestamp, ?, ?)
+                """, UUID.randomUUID(), fixtures().initialDisclaimerId(),
+                fixtures().admin().actor(), fixtures().admin().host()))).isNotNull();
     }
 
     @Test
@@ -133,7 +137,7 @@ class ReportingIntegrationTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("ACTIVE"));
-        assertThat(disclaimerRepository.findById(SEED_ID).orElseThrow().getStatus())
+        assertThat(disclaimerRepository.findById(fixtures().initialDisclaimerId()).orElseThrow().getStatus())
                 .isEqualTo(ReportDisclaimerStatus.RETIRED);
 
         mockMvc.perform(put("/admin/report-disclaimers/{id}", draftId)
@@ -186,7 +190,7 @@ class ReportingIntegrationTest {
                 .andExpect(jsonPath("$.geneticResourceAccess.placement").doesNotExist())
                 .andExpect(jsonPath("$.protectionOptions[*].patentScreening").doesNotExist())
                 .andExpect(jsonPath("$.protectionOptions[*].geneticResourceAccess").doesNotExist())
-                .andExpect(jsonPath("$.disclaimer.version").value(1));
+                .andExpect(jsonPath("$.disclaimer.version").value(database.manifest().disclaimer().version()));
 
         byte[] pdf = mockMvc.perform(get("/analyses/{id}/report.pdf", analysisId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
@@ -200,10 +204,12 @@ class ReportingIntegrationTest {
         assertThat(pdf).startsWith('%', 'P', 'D', 'F', '-');
         try (var document = Loader.loadPDF(pdf)) {
             assertThat(new PDFTextStripper().getText(document))
-                    .contains("Patente de invención", "podría corresponder", "Importante",
+                    .contains("Patente de invención", "podría corresponder",
+                            database.manifest().disclaimer().title(),
                             "diagnostic-report/1.0", "Elementos Identificados", "Esta revisión identifica",
                             "requiere revisión especializada",
-                            analysisId.toString(), "Versión 1")
+                            analysisId.toString(),
+                            "Versión " + database.manifest().disclaimer().version())
                     .doesNotContain("screening", "INVENTION_PATENT", "POSSIBLE", "POTENTIALLY_REQUIRED",
                             "Conocimientos colectivos");
         }
@@ -224,7 +230,7 @@ class ReportingIntegrationTest {
         mockMvc.perform(get("/analyses/{id}/report", analysisId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.disclaimer.version").value(1));
+                .andExpect(jsonPath("$.disclaimer.version").value(database.manifest().disclaimer().version()));
     }
 
     @Test
@@ -286,7 +292,8 @@ class ReportingIntegrationTest {
             String text = new PDFTextStripper().getText(document);
             assertThat(text)
                     .containsOnlyOnce("Acceso a conocimientos colectivos de pueblos indígenas")
-                    .contains("diagnostic-report/1.1", "Importante", "Referencia general", "Ley N.º 27811",
+                    .contains("diagnostic-report/1.1", database.manifest().disclaimer().title(),
+                            "Referencia general", "Ley N.º 27811",
                             "Finalidad exacta de utilización");
         }
     }
@@ -348,17 +355,15 @@ class ReportingIntegrationTest {
         User admin = admin();
         String token = jwtService.generateToken(admin.getDoi());
         UUID missingContext = completedAnalysis(admin, v2ResultJson(false, false));
-        contextRepository.deleteById(missingContext);
+        fixtures().removeReportContext(missingContext);
         mockMvc.perform(get("/analyses/{id}/report", missingContext)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isInternalServerError())
                 .andExpect(jsonPath("$.code").value("REPORT_CONTEXT_UNAVAILABLE"));
 
         UUID unsupported = completedAnalysis(admin, v2ResultJson(false, false));
-        StoredAnalysisResult stored = resultRepository.findById(unsupported).orElseThrow();
-        stored.setSchemaVersion("analysis-result/9.0");
-        stored.setResultJson(objectMapper.readTree("{\"schemaVersion\":\"analysis-result/9.0\"}"));
-        resultRepository.saveAndFlush(stored);
+        fixtures().replaceResultForNegativeCase(unsupported,
+                objectMapper.readTree("{\"schemaVersion\":\"analysis-result/9.0\"}"));
         mockMvc.perform(get("/analyses/{id}/report", unsupported)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isConflict())
@@ -405,7 +410,7 @@ class ReportingIntegrationTest {
             a.get();
             b.get();
         }
-        assertThat(jdbc.queryForObject("select count(*) from report_disclaimers where status='ACTIVE'", Integer.class))
+        assertThat(jdbc.queryForObject("select count(*) from \"USR_IDENTIPAT_IA\".\"TG_AVISO_REPORTE\" where \"VC_ESTADO\"='ACTIVE'", Integer.class))
                 .isEqualTo(1);
     }
 
@@ -435,7 +440,7 @@ class ReportingIntegrationTest {
         AnalysisReportContext context = contextRepository.findById(analysisId).orElseThrow();
         assertThat(context.getReportVersion()).isEqualTo("diagnostic-report/1.1");
         assertThat(disclaimerRepository.findById(context.getDisclaimerId())).isPresent();
-        assertThat(jdbc.queryForObject("select count(*) from report_disclaimers where status='ACTIVE'", Integer.class))
+        assertThat(jdbc.queryForObject("select count(*) from \"USR_IDENTIPAT_IA\".\"TG_AVISO_REPORTE\" where \"VC_ESTADO\"='ACTIVE'", Integer.class))
                 .isEqualTo(1);
     }
 
@@ -446,7 +451,7 @@ class ReportingIntegrationTest {
         user.setUserType("ADMIN");
         user.setStatus("A");
         user.setPassword("unused-for-direct-jwt-test");
-        return userRepository.saveAndFlush(user);
+        return userRepository.saveAndFlush(fixtures().inserted(user));
     }
 
     private UsernamePasswordAuthenticationToken auth(User admin) {
@@ -467,7 +472,7 @@ class ReportingIntegrationTest {
             analysis.setFailedAt(now);
             analysis.setFailureCode("WORKER_PROCESSING_ERROR");
         }
-        return analysisRepository.saveAndFlush(analysis).getAnalysisId();
+        return analysisRepository.saveAndFlush(fixtures().inserted(analysis)).getAnalysisId();
     }
 
     private UUID completedAnalysis(User owner, JsonNode resultJson) {
@@ -477,13 +482,14 @@ class ReportingIntegrationTest {
         analysis.setStatus(AnalysisStatus.COMPLETED);
         analysis.setCompletedAt(now);
         analysis.setUpdatedAt(now);
-        analysisRepository.saveAndFlush(analysis);
+        analysisRepository.saveAndFlush(fixtures().updatedByProcess(analysis,
+                com.mnk.identipatia.audit.TechnicalActor.ANALYSIS_WORKER));
         StoredAnalysisResult result = new StoredAnalysisResult();
         result.setAnalysisId(id);
         result.setSchemaVersion(resultJson.path("schemaVersion").asText());
         result.setResultJson(resultJson);
         result.setCreatedAt(now);
-        resultRepository.saveAndFlush(result);
+        resultRepository.saveAndFlush(fixtures().processed(result));
         transactionTemplate.executeWithoutResult(status -> contextService.bindToActiveDisclaimer(
                 id, now, resultJson.path("schemaVersion").asText(),
                 com.mnk.identipatia.audit.AuditContext.process(

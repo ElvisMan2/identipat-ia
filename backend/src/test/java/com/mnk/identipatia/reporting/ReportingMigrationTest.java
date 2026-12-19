@@ -49,7 +49,8 @@ class ReportingMigrationTest {
             }
 
             Flyway.configure().dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
-                    .locations("classpath:db/migration").load().migrate();
+                    .locations("classpath:db/migration").target(MigrationVersion.fromVersion("17"))
+                    .load().migrate();
 
             try (var connection = DriverManager.getConnection(postgres.getJdbcUrl(), postgres.getUsername(),
                     postgres.getPassword());

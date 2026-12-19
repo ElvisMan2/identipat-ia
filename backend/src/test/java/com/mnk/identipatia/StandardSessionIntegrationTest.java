@@ -1,5 +1,11 @@
 package com.mnk.identipatia;
 
+import com.mnk.identipatia.provisioning.e.EIsolatedDatabase;
+import com.mnk.identipatia.provisioning.e.EV18Fixtures;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.junit.jupiter.api.AfterAll;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mnk.identipatia.legal.repository.LegalDocumentHistoryRepository;
 import com.mnk.identipatia.legal.repository.LegalDocumentRepository;
@@ -19,15 +25,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
@@ -48,13 +50,21 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
-@Testcontainers
+@org.junit.jupiter.api.parallel.ResourceLock("IDENTIPAT_E_PORT")
 class StandardSessionIntegrationTest {
 
-    @Container
-    @ServiceConnection
-    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16")
-            .withDatabaseName("identipat_standard_session_test");
+    private static EIsolatedDatabase database;
+
+    @DynamicPropertySource
+    static void provision(DynamicPropertyRegistry registry) throws Exception {
+        database = EIsolatedDatabase.open("standard_session");
+        database.register(registry);
+    }
+
+    @AfterAll
+    static void closeDatabase() { if (database != null) database.close(); }
+
+    private EV18Fixtures fixtures() { return new EV18Fixtures(database); }
 
     @Autowired MockMvc mockMvc;
     @Autowired ObjectMapper objectMapper;
@@ -69,7 +79,7 @@ class StandardSessionIntegrationTest {
 
     @BeforeEach
     void ensureLegalDocument() {
-        TestLegalDocumentFixture.ensureCurrent(legalDocumentRepository, legalHistoryRepository);
+        fixtures().clearOperationalRows();
     }
 
     @Test
@@ -78,12 +88,12 @@ class StandardSessionIntegrationTest {
         Csrf csrf = csrf();
         Cookie standard = createSession(user, csrf, null).getResponse()
                 .getCookie("IDENTIPAT_STANDARD_SESSION");
-        mockMvc.perform(consentPost(standard, csrf, "ACCEPTED", TestLegalDocumentFixture.HASH))
+        mockMvc.perform(consentPost(standard, csrf, "ACCEPTED", fixtures().currentLegalHash()))
                 .andExpect(status().isOk());
 
         mockMvc.perform(post("/analyses/text").cookie(standard, csrf.cookie())
                         .header("X-XSRF-TOKEN", csrf.token()).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"description\":\"Descripción suficientemente extensa para analizar.\"}"))
+                        .content("{\"description\":\"DescripciÃ³n suficientemente extensa para analizar.\"}"))
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.code").value("ANALYSIS_AI_UNAVAILABLE"));
         assertThat(analysisRepository.count()).isZero();
@@ -110,7 +120,7 @@ class StandardSessionIntegrationTest {
                 .andExpect(status().isForbidden());
         mockMvc.perform(post("/standard-session/consent")
                         .cookie(csrf.cookie()).header("X-XSRF-TOKEN", csrf.token())
-                        .contentType(MediaType.APPLICATION_JSON).content(consentBody("ACCEPTED", TestLegalDocumentFixture.HASH)))
+                        .contentType(MediaType.APPLICATION_JSON).content(consentBody("ACCEPTED", fixtures().currentLegalHash())))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("STANDARD_SESSION_REQUIRED"));
 
@@ -124,11 +134,11 @@ class StandardSessionIntegrationTest {
         assertThat(created.getResponse().getContentAsString()).doesNotContain(standard.getValue());
 
         mockMvc.perform(post("/standard-session/consent").cookie(standard)
-                        .contentType(MediaType.APPLICATION_JSON).content(consentBody("ACCEPTED", TestLegalDocumentFixture.HASH)))
+                        .contentType(MediaType.APPLICATION_JSON).content(consentBody("ACCEPTED", fixtures().currentLegalHash())))
                 .andExpect(status().isForbidden());
         mockMvc.perform(post("/standard-session/consent")
                         .cookie(standard, csrf.cookie()).header("X-XSRF-TOKEN", csrf.token())
-                        .contentType(MediaType.APPLICATION_JSON).content(consentBody("ACCEPTED", TestLegalDocumentFixture.HASH)))
+                        .contentType(MediaType.APPLICATION_JSON).content(consentBody("ACCEPTED", fixtures().currentLegalHash())))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.decision").value("ACCEPTED"))
                 .andExpect(jsonPath("$.consentRequired").value(false))
@@ -203,7 +213,7 @@ class StandardSessionIntegrationTest {
         historical.setLastActivityAt(now);
         historical.setExpiresAt(now.plus(Duration.ofMinutes(30)));
         historical.setAbsoluteExpiresAt(now.plus(Duration.ofHours(8)));
-        sessionRepository.saveAndFlush(historical);
+        sessionRepository.saveAndFlush(fixtures().preauthenticated(historical));
 
         Cookie cookie = new Cookie("IDENTIPAT_STANDARD_SESSION", rawToken);
         Csrf csrf = csrf();
@@ -211,11 +221,11 @@ class StandardSessionIntegrationTest {
         long analysesBefore = analysisRepository.count();
         mockMvc.perform(get("/standard-session").cookie(cookie))
                 .andExpect(status().isUnauthorized());
-        mockMvc.perform(consentPost(cookie, csrf, "ACCEPTED", TestLegalDocumentFixture.HASH))
+        mockMvc.perform(consentPost(cookie, csrf, "ACCEPTED", fixtures().currentLegalHash()))
                 .andExpect(status().isUnauthorized());
         mockMvc.perform(post("/analyses/text").cookie(cookie, csrf.cookie())
                         .header("X-XSRF-TOKEN", csrf.token()).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"description\":\"Descripción suficientemente extensa para analizar.\"}"))
+                        .content("{\"description\":\"DescripciÃ³n suficientemente extensa para analizar.\"}"))
                 .andExpect(status().isUnauthorized());
         assertThat(acceptanceRepository.count()).isEqualTo(consentsBefore);
         assertThat(analysisRepository.count()).isEqualTo(analysesBefore);
@@ -265,15 +275,15 @@ class StandardSessionIntegrationTest {
         Csrf csrf = csrf();
         Cookie standard = createSession(user, csrf, null).getResponse().getCookie("IDENTIPAT_STANDARD_SESSION");
 
-        mockMvc.perform(consentPost(standard, csrf, "UNKNOWN", TestLegalDocumentFixture.HASH))
+        mockMvc.perform(consentPost(standard, csrf, "UNKNOWN", fixtures().currentLegalHash()))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_CONSENT_DECISION"));
         mockMvc.perform(consentPost(standard, csrf, "ACCEPTED", "0000000000000000000000000000000000000000000000000000000000000000"))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("LEGAL_DOCUMENT_CHANGED"));
         String acceptedAt = null;
         for (int i = 0; i < 2; i++) {
-            MvcResult acceptedResult = mockMvc.perform(consentPost(standard, csrf, "ACCEPTED", TestLegalDocumentFixture.HASH))
+            MvcResult acceptedResult = mockMvc.perform(consentPost(standard, csrf, "ACCEPTED", fixtures().currentLegalHash()))
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.contentHash").value(TestLegalDocumentFixture.HASH))
+                    .andExpect(jsonPath("$.contentHash").value(fixtures().currentLegalHash()))
                     .andReturn();
             String currentAcceptedAt = objectMapper.readTree(acceptedResult.getResponse().getContentAsString())
                     .path("acceptedAt").asText();
@@ -281,7 +291,7 @@ class StandardSessionIntegrationTest {
             assertThat(currentAcceptedAt).isEqualTo(acceptedAt);
         }
         assertThat(acceptanceRepository.findByUserIdAndAcceptedContentSha256AndAcceptedDocumentUpdatedAt(
-                user.getUserId(), TestLegalDocumentFixture.HASH,
+                user.getUserId(), fixtures().currentLegalHash(),
                 legalDocumentRepository.findCurrent().orElseThrow().getUpdatedAt())).get()
                 .extracting("source").isEqualTo("STANDARD_WEB");
         mockMvc.perform(get("/standard-session").cookie(standard))
@@ -289,7 +299,7 @@ class StandardSessionIntegrationTest {
 
         User rejectingUser = saveUser("STANDARD", "A");
         Cookie rejectedCookie = createSession(rejectingUser, csrf, null).getResponse().getCookie("IDENTIPAT_STANDARD_SESSION");
-        mockMvc.perform(consentPost(rejectedCookie, csrf, "REJECTED", TestLegalDocumentFixture.HASH))
+        mockMvc.perform(consentPost(rejectedCookie, csrf, "REJECTED", fixtures().currentLegalHash()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.decision").value("REJECTED"))
                 .andExpect(jsonPath("$.acceptedAt").isEmpty())
                 .andExpect(jsonPath("$.sessionStatus").value("ACTIVE"))
@@ -299,7 +309,7 @@ class StandardSessionIntegrationTest {
         assertThat(rejected.getStatus()).isEqualTo(StandardSessionStatus.ACTIVE);
         assertThat(rejected.getCloseReason()).isNull();
         assertThat(acceptanceRepository.findByUserIdAndAcceptedContentSha256AndAcceptedDocumentUpdatedAt(
-                rejectingUser.getUserId(), TestLegalDocumentFixture.HASH,
+                rejectingUser.getUserId(), fixtures().currentLegalHash(),
                 legalDocumentRepository.findCurrent().orElseThrow().getUpdatedAt())).isEmpty();
     }
 
@@ -317,7 +327,8 @@ class StandardSessionIntegrationTest {
         expired.setCreatedAt(now.minus(Duration.ofHours(1)));
         expired.setLastActivityAt(now.minus(Duration.ofMinutes(31)));
         expired.setExpiresAt(now.minusSeconds(1));
-        sessionRepository.saveAndFlush(expired);
+        sessionRepository.saveAndFlush(fixtures().updatedByProcess(expired,
+                com.mnk.identipatia.audit.TechnicalActor.SESSION_EXPIRATION));
         mockMvc.perform(get("/standard-session").cookie(expiredCookie)).andExpect(status().isUnauthorized());
         assertThat(sessionRepository.findById(expired.getSessionId()).orElseThrow().getStatus())
                 .isEqualTo(StandardSessionStatus.EXPIRED);
@@ -325,7 +336,7 @@ class StandardSessionIntegrationTest {
         User inactiveUser = saveUser("STANDARD", "A");
         Cookie inactiveCookie = createSession(inactiveUser, csrf(), null).getResponse().getCookie("IDENTIPAT_STANDARD_SESSION");
         inactiveUser.setStatus("I");
-        userRepository.saveAndFlush(inactiveUser);
+        userRepository.saveAndFlush(fixtures().updated(inactiveUser));
         mockMvc.perform(get("/standard-session").cookie(inactiveCookie)).andExpect(status().isUnauthorized());
         StandardSession inactive = sessionRepository.findByTokenHash(tokenService.hash(inactiveCookie.getValue())).orElseThrow();
         assertThat(inactive.getCloseReason()).isEqualTo(StandardSessionCloseReason.USER_INACTIVE);
@@ -395,7 +406,8 @@ class StandardSessionIntegrationTest {
         user.setDoiType("DNI");
         user.setUserType(type);
         user.setStatus(status);
-        return userRepository.saveAndFlush(user);
+        return userRepository.saveAndFlush("ADMIN".equals(type)
+                ? fixtures().inserted(user) : fixtures().registered(user));
     }
 
     private static String sessionBody(User user) {
