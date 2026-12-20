@@ -1,11 +1,8 @@
 package com.mnk.identipatia.reporting;
 
-import org.flywaydb.core.Flyway;
-import org.flywaydb.core.api.MigrationVersion;
+import com.mnk.identipatia.provisioning.e.EHistoricalDatabase;
 import org.junit.jupiter.api.Test;
-import org.testcontainers.containers.PostgreSQLContainer;
 
-import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -17,18 +14,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class ReportingMigrationTest {
     @Test
     void migrationsPreserveHistoricalContextAndAllowOnlyReportVersions10And11() throws Exception {
-        try (PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16")
-                .withDatabaseName("identipat_reporting_migration_test")) {
-            postgres.start();
-            Flyway.configure().dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
-                    .locations("classpath:db/migration")
-                    .target(MigrationVersion.fromVersion("4"))
-                    .load().migrate();
+        try (var postgres = EHistoricalDatabase.open(EHistoricalDatabase.Scenario.REPORTING)) {
+            postgres.migrateTo(4);
 
             UUID completed = UUID.randomUUID();
             UUID pending = UUID.randomUUID();
-            try (var connection = DriverManager.getConnection(postgres.getJdbcUrl(), postgres.getUsername(),
-                    postgres.getPassword());
+            try (var connection = postgres.connection();
                     var statement = connection.createStatement()) {
                 ResultSet user = statement.executeQuery("""
                         insert into users(doi, status, user_type) values ('migration-admin', 'A', 'ADMIN')
@@ -48,12 +39,9 @@ class ReportingMigrationTest {
                         """.formatted(pending, userId));
             }
 
-            Flyway.configure().dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
-                    .locations("classpath:db/migration").target(MigrationVersion.fromVersion("17"))
-                    .load().migrate();
+            postgres.migrateTo(17);
 
-            try (var connection = DriverManager.getConnection(postgres.getJdbcUrl(), postgres.getUsername(),
-                    postgres.getPassword());
+            try (var connection = postgres.connection();
                     var statement = connection.createStatement()) {
                 ResultSet backfill = statement.executeQuery("""
                         select c.analysis_id, c.disclaimer_id, c.report_version, c.created_at, a.completed_at

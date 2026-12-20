@@ -1,6 +1,8 @@
 package com.mnk.identipatia.analysis.service;
 
 import com.mnk.identipatia.provisioning.e.EIsolatedDatabase;
+import com.mnk.identipatia.provisioning.e.EIntegralStopListener.FixtureFailure;
+import com.mnk.identipatia.provisioning.e.EIntegralStopListener.FunctionalScenario;
 import com.mnk.identipatia.provisioning.e.EV18Fixtures;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -19,10 +21,12 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.postgresql.util.PSQLException;
 import org.springframework.test.context.ActiveProfiles;
 
 import java.util.List;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -68,8 +72,9 @@ class AnalysisIdempotencyServiceIntegrationTest {
     @Autowired ObjectMapper objectMapper;
 
     @Test
+    @FunctionalScenario
     void acceptedRequestReplaysOriginalResponseWithoutAnotherAdmission() {
-        AnalysisAccessContext access = AnalysisAccessContext.admin(user());
+        AnalysisAccessContext access = EV18Fixtures.adminAccess(user());
         String key = UUID.randomUUID().toString();
         String description = "Descripción técnica original suficientemente extensa.";
         String digest = idempotencyService.fingerprintText(description);
@@ -96,8 +101,8 @@ class AnalysisIdempotencyServiceIntegrationTest {
     @Test
     void sameKeyWithDifferentPayloadConflictsAndDifferentUsersRemainIsolated() {
         String key = UUID.randomUUID().toString();
-        AnalysisAccessContext first = AnalysisAccessContext.admin(user());
-        AnalysisAccessContext second = AnalysisAccessContext.admin(user());
+        AnalysisAccessContext first = EV18Fixtures.adminAccess(user());
+        AnalysisAccessContext second = EV18Fixtures.adminAccess(user());
         String firstDigest = idempotencyService.fingerprintText("Primera descripción suficientemente extensa.");
         String secondDigest = idempotencyService.fingerprintText("Segunda descripción suficientemente extensa.");
 
@@ -115,8 +120,8 @@ class AnalysisIdempotencyServiceIntegrationTest {
     @Test
     void acceptedReplayIsScopedToTheSameStandardSession() {
         User standard = standardUser();
-        AnalysisAccessContext firstSession = AnalysisAccessContext.standard(standard, session(standard));
-        AnalysisAccessContext secondSession = AnalysisAccessContext.standard(standard, session(standard));
+        AnalysisAccessContext firstSession = EV18Fixtures.standardAccess(standard, session(standard));
+        AnalysisAccessContext secondSession = EV18Fixtures.standardAccess(standard, session(standard));
         String key = UUID.randomUUID().toString();
         String description = "Descripción STANDARD suficientemente extensa para validar sesiones.";
         String digest = idempotencyService.fingerprintText(description);
@@ -139,8 +144,9 @@ class AnalysisIdempotencyServiceIntegrationTest {
     }
 
     @Test
+    @FunctionalScenario
     void concurrentClaimsAcrossConnectionsAllowExactlyOneOwner() throws Exception {
-        AnalysisAccessContext access = AnalysisAccessContext.admin(user());
+        AnalysisAccessContext access = EV18Fixtures.adminAccess(user());
         String key = UUID.randomUUID().toString();
         String digest = idempotencyService.fingerprintText("Descripción concurrente suficientemente extensa.");
         CountDownLatch ready = new CountDownLatch(2);
@@ -163,8 +169,9 @@ class AnalysisIdempotencyServiceIntegrationTest {
     }
 
     @Test
+    @FunctionalScenario
     void expiredClaimCanBeRecoveredAndFencesLateOwner() {
-        AnalysisAccessContext access = AnalysisAccessContext.admin(user());
+        AnalysisAccessContext access = EV18Fixtures.adminAccess(user());
         String key = UUID.randomUUID().toString();
         String description = "Descripción recuperable suficientemente extensa.";
         String digest = idempotencyService.fingerprintText(description);
@@ -198,8 +205,9 @@ class AnalysisIdempotencyServiceIntegrationTest {
     }
 
     @Test
+    @FunctionalScenario
     void recoveredClaimRefreshesRetentionBeyondItsNewLease() {
-        AnalysisAccessContext access = AnalysisAccessContext.admin(user());
+        AnalysisAccessContext access = EV18Fixtures.adminAccess(user());
         String key = UUID.randomUUID().toString();
         String digest = idempotencyService.fingerprintText(
                 "Descripción recuperable con renovación temporal segura.");
@@ -222,42 +230,114 @@ class AnalysisIdempotencyServiceIntegrationTest {
     }
 
     @Test
+    @FunctionalScenario
     void purgeNeverDeletesAnInProgressClaimWhoseLeaseIsStillValid() {
-        AnalysisAccessContext access = AnalysisAccessContext.admin(user());
+        AnalysisAccessContext access = EV18Fixtures.adminAccess(user());
         String digest = idempotencyService.fingerprintText(
                 "Descripción con claim vigente que la purga debe conservar.");
         var active = idempotencyService.claimOrReplay(
                 access, UUID.randomUUID().toString(), AnalysisInputType.TEXT, digest);
+        var admin = fixtures().admin();
+        // This case alone exercises the purge predicate against an expired row with a live lease.
         fixtures().dropClaimRetentionConstraint();
         try {
-            jdbc.update("""
+            PurgeTimeline timeline = PurgeTimeline.from(
+                    jdbc.queryForObject("SELECT clock_timestamp()", OffsetDateTime.class));
+            int staged;
+            try {
+                staged = jdbc.update("""
                     UPDATE "USR_IDENTIPAT_IA"."TE_IDEMPOTENCIA_ANALISIS"
-                    SET "DT_FECHA_EXPIRACION" = clock_timestamp() - interval '1 hour',
-                        "DT_EXPIRACION_CLAIM" = clock_timestamp() + interval '1 hour',
-                        "VC_USR_UPD"=?, "DT_FECHA_UPD"=clock_timestamp(), "VC_HOST_UPD"=?
+                    SET "DT_FECHA_INS" = ?, "DT_FECHA_EXPIRACION" = ?, "DT_EXPIRACION_CLAIM" = ?,
+                        "DT_ULTIMO_CAMBIO" = ?, "DT_FECHA_UPD" = ?, "VC_USR_UPD" = ?, "VC_HOST_UPD" = ?
                     WHERE "UU_ID_IDEMPOTENCIA" = ?
-                    """, fixtures().admin().actor(), fixtures().admin().host(), active.idempotencyId());
+                    """, timeline.createdAt(), timeline.expiresAt(), timeline.leaseUntil(),
+                    timeline.updatedAt(), timeline.updatedAt(), admin.actor(), admin.host(),
+                    active.idempotencyId());
+            } catch (DataIntegrityViolationException failure) {
+                if (failure.getMostSpecificCause() instanceof PSQLException postgres
+                        && "23514".equals(postgres.getSQLState()) && postgres.getServerErrorMessage() != null
+                        && "CK_IDEMPOTENCIA_ANALISIS_05".equals(postgres.getServerErrorMessage().getConstraint())) {
+                    throw new FixtureFailure(failure);
+                }
+                throw failure;
+            }
+            assertThat(staged).isEqualTo(1);
+
+            Boolean readyForPurge = jdbc.queryForObject("""
+                    SELECT "DT_FECHA_INS", "DT_FECHA_EXPIRACION", "DT_EXPIRACION_CLAIM",
+                           "DT_ULTIMO_CAMBIO", clock_timestamp() AS evaluated_at
+                    FROM "USR_IDENTIPAT_IA"."TE_IDEMPOTENCIA_ANALISIS"
+                    WHERE "UU_ID_IDEMPOTENCIA" = ? AND "VC_ESTADO" = 'IN_PROGRESS'
+                      AND "UU_TOKEN_CLAIM" = ? AND "UU_ID_ANALISIS" IS NULL AND "DT_FECHA_ADMISION" IS NULL
+                      AND "DT_FECHA_UPD" = "DT_ULTIMO_CAMBIO" AND "VC_USR_UPD" = ? AND "VC_HOST_UPD" = ?
+                    """, (row, rowNumber) -> {
+                        var persisted = new PurgeTimeline(
+                                row.getObject("DT_FECHA_INS", OffsetDateTime.class),
+                                row.getObject("DT_FECHA_EXPIRACION", OffsetDateTime.class),
+                                row.getObject("DT_EXPIRACION_CLAIM", OffsetDateTime.class),
+                                row.getObject("DT_ULTIMO_CAMBIO", OffsetDateTime.class));
+                        return persisted.equals(timeline)
+                                && persisted.isExpiredWithLiveLeaseAt(
+                                        row.getObject("evaluated_at", OffsetDateTime.class));
+                    }, active.idempotencyId(), active.claimToken(), admin.actor(), admin.host());
+            assertThat(readyForPurge)
+                    .as("the persisted IN_PROGRESS claim has expired retention and a live lease").isTrue();
 
             idempotencyService.claimOrReplay(
                     access, UUID.randomUUID().toString(), AnalysisInputType.TEXT, digest);
 
             assertThat(jdbc.queryForObject("""
-                    SELECT COUNT(*) FROM "USR_IDENTIPAT_IA"."TE_IDEMPOTENCIA_ANALISIS" WHERE "UU_ID_IDEMPOTENCIA" = ?
-                    """, Integer.class, active.idempotencyId())).isEqualTo(1);
+                    SELECT COUNT(*) FROM "USR_IDENTIPAT_IA"."TE_IDEMPOTENCIA_ANALISIS"
+                    WHERE "UU_ID_IDEMPOTENCIA" = ? AND "VC_ESTADO" = 'IN_PROGRESS'
+                      AND "UU_TOKEN_CLAIM" = ? AND "DT_EXPIRACION_CLAIM" > clock_timestamp()
+                    """, Integer.class, active.idempotencyId(), active.claimToken())).isEqualTo(1);
         } finally {
             jdbc.update("""
                     UPDATE "USR_IDENTIPAT_IA"."TE_IDEMPOTENCIA_ANALISIS"
                     SET "DT_FECHA_EXPIRACION" = "DT_EXPIRACION_CLAIM" + interval '1 hour',
-                        "VC_USR_UPD"=?, "DT_FECHA_UPD"=clock_timestamp(), "VC_HOST_UPD"=?
-                    WHERE "VC_ESTADO" = 'IN_PROGRESS' AND "DT_EXPIRACION_CLAIM" >= "DT_FECHA_EXPIRACION"
-                    """, fixtures().admin().actor(), fixtures().admin().host());
+                        "DT_ULTIMO_CAMBIO" = statement_timestamp(),
+                        "VC_USR_UPD" = ?, "DT_FECHA_UPD" = statement_timestamp(), "VC_HOST_UPD" = ?
+                    WHERE "UU_ID_IDEMPOTENCIA" = ? AND "VC_ESTADO" = 'IN_PROGRESS'
+                      AND "DT_EXPIRACION_CLAIM" >= "DT_FECHA_EXPIRACION"
+                    """, admin.actor(), admin.host(), active.idempotencyId());
             fixtures().restoreClaimRetentionConstraint();
+            Boolean validated = jdbc.queryForObject("""
+                    SELECT EXISTS (
+                        SELECT 1
+                        FROM pg_catalog.pg_constraint c
+                        JOIN pg_catalog.pg_class t ON t.oid = c.conrelid
+                        JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
+                        WHERE n.nspname = 'USR_IDENTIPAT_IA' AND t.relname = 'TE_IDEMPOTENCIA_ANALISIS'
+                          AND c.conname = 'CK_IDEMPOTENCIA_ANALISIS_07' AND c.contype = 'c'
+                          AND c.convalidated
+                    )
+                    """, Boolean.class);
+            if (!Boolean.TRUE.equals(validated)) {
+                throw new IllegalStateException("CK_IDEMPOTENCIA_ANALISIS_07 was not restored and validated");
+            }
+            System.out.println("E_PURGE_CHECK_RESTORED: CK_IDEMPOTENCIA_ANALISIS_07 validated");
+        }
+    }
+
+    record PurgeTimeline(OffsetDateTime createdAt, OffsetDateTime expiresAt,
+                         OffsetDateTime leaseUntil, OffsetDateTime updatedAt) {
+
+        static PurgeTimeline from(OffsetDateTime databaseNow) {
+            return new PurgeTimeline(
+                    databaseNow.minusHours(2), databaseNow.minusHours(1),
+                    databaseNow.plusHours(1), databaseNow);
+        }
+
+        boolean isExpiredWithLiveLeaseAt(OffsetDateTime evaluatedAt) {
+            return createdAt.isBefore(expiresAt) && expiresAt.isBefore(evaluatedAt)
+                    && evaluatedAt.isBefore(leaseUntil)
+                    && !updatedAt.isBefore(createdAt) && !updatedAt.isAfter(evaluatedAt);
         }
     }
 
     @Test
     void databaseRejectsAClaimLeaseOutsideItsRetentionWindow() {
-        AnalysisAccessContext access = AnalysisAccessContext.admin(user());
+        AnalysisAccessContext access = EV18Fixtures.adminAccess(user());
         var claim = idempotencyService.claimOrReplay(
                 access, UUID.randomUUID().toString(), AnalysisInputType.TEXT,
                 idempotencyService.fingerprintText(
@@ -269,12 +349,19 @@ class AnalysisIdempotencyServiceIntegrationTest {
                     "VC_USR_UPD"=?, "DT_FECHA_UPD"=clock_timestamp(), "VC_HOST_UPD"=?
                 WHERE "UU_ID_IDEMPOTENCIA" = ?
                 """, fixtures().admin().actor(), fixtures().admin().host(), claim.idempotencyId()))
-                .isInstanceOf(DataIntegrityViolationException.class);
+                .isInstanceOfSatisfying(DataIntegrityViolationException.class, failure -> {
+                    assertThat(failure.getMostSpecificCause()).isInstanceOfSatisfying(PSQLException.class, postgres -> {
+                        assertThat(postgres.getSQLState()).isEqualTo("23514");
+                        assertThat(postgres.getServerErrorMessage()).isNotNull();
+                        assertThat(postgres.getServerErrorMessage().getConstraint()).isEqualTo("CK_IDEMPOTENCIA_ANALISIS_07");
+                    });
+                });
     }
 
     @Test
+    @FunctionalScenario
     void releasedClaimCanBeReclaimedButNeverByAChangedPayload() {
-        AnalysisAccessContext access = AnalysisAccessContext.admin(user());
+        AnalysisAccessContext access = EV18Fixtures.adminAccess(user());
         String key = UUID.randomUUID().toString();
         String digest = idempotencyService.fingerprintText("Descripción liberada suficientemente extensa.");
         var first = idempotencyService.claimOrReplay(access, key, AnalysisInputType.TEXT, digest);
@@ -294,7 +381,7 @@ class AnalysisIdempotencyServiceIntegrationTest {
 
     @Test
     void idempotencyAcceptanceFailureRollsBackAnalysisInputAndAdmissionTogether() {
-        AnalysisAccessContext access = AnalysisAccessContext.admin(user());
+        AnalysisAccessContext access = EV18Fixtures.adminAccess(user());
         String description = "Descripción para comprobar el rollback atómico completo.";
         var claim = idempotencyService.claimOrReplay(
                 access, UUID.randomUUID().toString(), AnalysisInputType.TEXT,

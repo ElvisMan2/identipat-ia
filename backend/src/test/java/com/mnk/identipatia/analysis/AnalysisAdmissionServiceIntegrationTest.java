@@ -1,6 +1,7 @@
 package com.mnk.identipatia.analysis;
 
 import com.mnk.identipatia.provisioning.e.EIsolatedDatabase;
+import com.mnk.identipatia.provisioning.e.EIntegralStopListener.FunctionalScenario;
 import com.mnk.identipatia.provisioning.e.EV18Fixtures;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -18,7 +19,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -27,7 +28,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 import javax.sql.DataSource;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
-import java.time.Clock;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -43,13 +43,13 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.when;
 
 @SpringBootTest(properties = {
         "app.analysis.worker-enabled=false",
         "app.analysis.admission.enabled=true"
 })
 @ActiveProfiles("test")
+@Import(AdmissionTestClockConfiguration.class)
 @org.junit.jupiter.api.parallel.ResourceLock("IDENTIPAT_E_PORT")
 @org.junit.jupiter.api.parallel.Execution(org.junit.jupiter.api.parallel.ExecutionMode.SAME_THREAD)
 @org.springframework.test.annotation.DirtiesContext(classMode = org.springframework.test.annotation.DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
@@ -79,19 +79,20 @@ class AnalysisAdmissionServiceIntegrationTest {
     @Autowired ObjectMapper objectMapper;
     @Autowired DataSource dataSource;
     @Autowired PlatformTransactionManager transactionManager;
-    @MockBean Clock clock;
+    @Autowired AdmissionTestClockConfiguration.AdjustableUtcClock clock;
 
     private Instant now;
 
     @BeforeEach
     void resetState() {
         now = databaseNow();
-        when(clock.instant()).thenReturn(now);
+        clock.resetTo(now);
     }
 
     @Test
+    @FunctionalScenario
     void confirmationAtomicallyPersistsAnalysisInputAndAcceptedAdmission() {
-        AnalysisAccessContext admin = AnalysisAccessContext.admin(user("ADMIN"));
+        AnalysisAccessContext admin = EV18Fixtures.adminAccess(user("ADMIN"));
         var reservation = admissionService.reserve(admin, AnalysisInputType.TEXT);
 
         var created = admissionService.confirm(reservation, admin, AnalysisInputType.TEXT,
@@ -107,6 +108,7 @@ class AnalysisAdmissionServiceIntegrationTest {
     }
 
     @Test
+    @FunctionalScenario
     void twoConcurrentRequestsForSameStandardUserAdmitExactlyOne() throws Exception {
         AnalysisAccessContext standard = standard(user("STANDARD"));
 
@@ -123,12 +125,13 @@ class AnalysisAdmissionServiceIntegrationTest {
     }
 
     @Test
+    @FunctionalScenario
     void twoUsersCompetingForLastGlobalSlotAdmitExactlyOne() throws Exception {
         for (int index = 0; index < 7; index++) {
             insertAccepted(user("ADMIN"), AnalysisInputType.TEXT, now.minusSeconds(index + 1), "RECEIVED");
         }
-        AnalysisAccessContext first = AnalysisAccessContext.admin(user("ADMIN"));
-        AnalysisAccessContext second = AnalysisAccessContext.admin(user("ADMIN"));
+        AnalysisAccessContext first = EV18Fixtures.adminAccess(user("ADMIN"));
+        AnalysisAccessContext second = EV18Fixtures.adminAccess(user("ADMIN"));
 
         List<Object> outcomes = race(
                 () -> admissionService.reserve(first, AnalysisInputType.TEXT),
@@ -141,6 +144,7 @@ class AnalysisAdmissionServiceIntegrationTest {
     }
 
     @Test
+    @FunctionalScenario
     void hourlyQuotaUsesRollingWindowAndPositiveRetryAfter() {
         User user = user("STANDARD");
         UUID oldest = insertAccepted(user, AnalysisInputType.TEXT, now.minusSeconds(30 * 60), "COMPLETED");
@@ -166,6 +170,7 @@ class AnalysisAdmissionServiceIntegrationTest {
     }
 
     @Test
+    @FunctionalScenario
     void dailyAndAudioQuotasAreEnforcedOnAcceptedTerminalAnalyses() {
         User dailyUser = user("STANDARD");
         for (int index = 1; index <= 10; index++) {
@@ -185,6 +190,7 @@ class AnalysisAdmissionServiceIntegrationTest {
     }
 
     @Test
+    @FunctionalScenario
     void terminalAnalysisReleasesActiveSlotButKeepsQuotaConsumption() {
         User user = user("STANDARD");
         UUID analysisId = insertAccepted(user, AnalysisInputType.TEXT, now.minusSeconds(60), "RECEIVED");
@@ -203,9 +209,10 @@ class AnalysisAdmissionServiceIntegrationTest {
     }
 
     @Test
+    @FunctionalScenario
     void onlyOneConcurrentAudioReservationIsAdmitted() throws Exception {
-        AnalysisAccessContext first = AnalysisAccessContext.admin(user("ADMIN"));
-        AnalysisAccessContext second = AnalysisAccessContext.admin(user("ADMIN"));
+        AnalysisAccessContext first = EV18Fixtures.adminAccess(user("ADMIN"));
+        AnalysisAccessContext second = EV18Fixtures.adminAccess(user("ADMIN"));
 
         List<Object> outcomes = race(
                 () -> admissionService.reserve(first, AnalysisInputType.AUDIO),
@@ -218,8 +225,9 @@ class AnalysisAdmissionServiceIntegrationTest {
     }
 
     @Test
+    @FunctionalScenario
     void expiredReservationIsRecoveredAndCannotBeConfirmedLate() {
-        AnalysisAccessContext admin = AnalysisAccessContext.admin(user("ADMIN"));
+        AnalysisAccessContext admin = EV18Fixtures.adminAccess(user("ADMIN"));
         var expired = admissionService.reserve(admin, AnalysisInputType.TEXT);
         jdbc.update("""
                 UPDATE "USR_IDENTIPAT_IA"."TT_ADMISION_ANALISIS"
@@ -229,7 +237,7 @@ class AnalysisAdmissionServiceIntegrationTest {
                 WHERE "UU_ID_ADMISION" = ?
                 """, fixtures().admin().actor(), fixtures().admin().host(), expired.admissionId());
 
-        var replacement = admissionService.reserve(AnalysisAccessContext.admin(user("ADMIN")),
+        var replacement = admissionService.reserve(EV18Fixtures.adminAccess(user("ADMIN")),
                 AnalysisInputType.TEXT);
         assertThat(replacement.enabled()).isTrue();
         assertThatThrownBy(() -> admissionService.confirm(expired, admin, AnalysisInputType.TEXT,
@@ -245,7 +253,7 @@ class AnalysisAdmissionServiceIntegrationTest {
 
     @Test
     void confirmUsesDatabaseTimeAfterWaitingForAdvisoryLock() throws Exception {
-        AnalysisAccessContext admin = AnalysisAccessContext.admin(user("ADMIN"));
+        AnalysisAccessContext admin = EV18Fixtures.adminAccess(user("ADMIN"));
         var reservation = admissionService.reserve(admin, AnalysisInputType.TEXT);
 
         try (Connection holder = dataSource.getConnection()) {
@@ -295,7 +303,7 @@ class AnalysisAdmissionServiceIntegrationTest {
 
     @Test
     void confirmationFailureAfterFlushRollsBackAnalysisAndInput() {
-        AnalysisAccessContext admin = AnalysisAccessContext.admin(user("ADMIN"));
+        AnalysisAccessContext admin = EV18Fixtures.adminAccess(user("ADMIN"));
         var reservation = admissionService.reserve(admin, AnalysisInputType.TEXT);
         fixtures().installAdmissionFailureTrigger();
         try {
@@ -316,8 +324,9 @@ class AnalysisAdmissionServiceIntegrationTest {
     }
 
     @Test
+    @FunctionalScenario
     void concurrentConfirmAndReleaseProduceOneCompatibleFinalState() throws Exception {
-        AnalysisAccessContext admin = AnalysisAccessContext.admin(user("ADMIN"));
+        AnalysisAccessContext admin = EV18Fixtures.adminAccess(user("ADMIN"));
         var reservation = admissionService.reserve(admin, AnalysisInputType.TEXT);
 
         List<Object> outcomes = race(
@@ -347,6 +356,7 @@ class AnalysisAdmissionServiceIntegrationTest {
     }
 
     @Test
+    @FunctionalScenario
     void retryAfterUsesLatestOpportunityAcrossHourlyDailyAndAudioQuotas() {
         User user = user("STANDARD");
         for (int hours = 23; hours >= 17; hours--) {
@@ -440,7 +450,7 @@ class AnalysisAdmissionServiceIntegrationTest {
         StandardSession session = new StandardSession();
         session.setSessionId(UUID.randomUUID());
         session.setUser(user);
-        return AnalysisAccessContext.standard(user, session);
+        return EV18Fixtures.standardAccess(user, session);
     }
 
     private UUID insertAccepted(User user, AnalysisInputType type, Instant reservedAt, String status) {

@@ -191,7 +191,7 @@ public final class PrivilegePlan {
         }
     }
 
-    private void requireRights(Connection c, boolean opened) throws SQLException {
+    void requireRights(Connection c, boolean opened) throws SQLException {
         try (PreparedStatement p = c.prepareStatement("SELECT has_database_privilege(?, current_database(), 'CONNECT'), "
                 + "has_database_privilege(?, current_database(), 'TEMP'), "
                 + "has_database_privilege(?, current_database(), 'CREATE')")) {
@@ -213,14 +213,17 @@ public final class PrivilegePlan {
             }
         }
         try (PreparedStatement p = c.prepareStatement("SELECT has_schema_privilege(?, 'public', 'USAGE'), "
-                + "has_schema_privilege(?, '\"USR_IDENTIPAT_IA\"', 'USAGE'), "
+                + "has_schema_privilege(?, ?::text, 'USAGE'), "
                 + "has_schema_privilege(?, 'public', 'CREATE'), "
-                + "has_schema_privilege(?, '\"USR_IDENTIPAT_IA\"', 'CREATE'), "
+                + "has_schema_privilege(?, ?::text, 'CREATE'), "
                 + "has_table_privilege(?, 'public.flyway_schema_history', 'SELECT'), "
                 + "has_table_privilege(?, 'public.flyway_schema_history', 'INSERT'), "
                 + "has_table_privilege(?, 'public.flyway_schema_history', 'UPDATE'), "
                 + "has_table_privilege(?, 'public.flyway_schema_history', 'DELETE')")) {
-            for (int i = 1; i <= 8; i++) p.setString(i, target.runtimeRole());
+            // Schema lookup takes a catalog name. Relation lookups below use qualified SQL names.
+            for (int i = 1; i <= 10; i++) {
+                p.setString(i, i == 3 || i == 6 ? SchemaContract.SCHEMA : target.runtimeRole());
+            }
             try (ResultSet rs = p.executeQuery()) {
                 rs.next(); if (!rs.getBoolean(1) || !rs.getBoolean(2) || rs.getBoolean(3)
                         || rs.getBoolean(4) || !rs.getBoolean(5) || rs.getBoolean(6)

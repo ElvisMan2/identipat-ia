@@ -1,5 +1,9 @@
 package com.mnk.identipatia.audit;
 
+import com.mnk.identipatia.analysis.service.AnalysisAccessContext;
+import com.mnk.identipatia.model.StandardSession;
+import com.mnk.identipatia.model.User;
+import com.mnk.identipatia.provisioning.e.EV18Fixtures;
 import org.junit.jupiter.api.Test;
 
 import java.time.Clock;
@@ -18,6 +22,31 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class AuditInfrastructureTest {
     private static final Instant FIRST = Instant.parse("2026-12-16T10:00:00Z");
+
+    @Test
+    void integrationAccessFixturesBindAuditToTheirSyntheticUser() {
+        var admin = new User();
+        admin.setUserId(42L);
+        admin.setUserType("ADMIN");
+        var standard = new User();
+        standard.setUserId(17L);
+        standard.setUserType("STANDARD");
+        var session = new StandardSession();
+        session.setUser(standard);
+
+        var adminAccess = EV18Fixtures.adminAccess(admin);
+        assertEquals("ADM:42", adminAccess.requireAuditContext().actor());
+        assertEquals("127.0.0.1", adminAccess.requireAuditContext().host());
+        assertNull(adminAccess.session());
+        var standardAccess = EV18Fixtures.standardAccess(standard, session);
+        assertEquals("STD:17", standardAccess.requireAuditContext().actor());
+        assertEquals("127.0.0.1", standardAccess.requireAuditContext().host());
+        assertSame(session, standardAccess.session());
+
+        assertThrows(AuditContextException.class, () -> AnalysisAccessContext.admin(admin).requireAuditContext());
+        assertThrows(AuditContextException.class,
+                () -> AnalysisAccessContext.admin(admin, AuditContext.admin(17, "127.0.0.1")));
+    }
 
     @Test // B-T01
     void humanActorsUseVerifiedPositiveInternalIdsAndIp() {
@@ -51,6 +80,23 @@ class AuditInfrastructureTest {
     }
 
     @Test // B-T04
+    void insertionAndUpdateUseTheSameMicrosecondContract() {
+        var context = AuditContext.admin(7, "192.0.2.7");
+        var raw = Instant.parse("2026-12-16T10:00:00.999999999Z");
+        var expected = Instant.parse("2026-12-16T10:00:00.999999Z");
+        var factory = new AuditValuesFactory(Clock.fixed(raw, ZoneOffset.UTC));
+        var jdbc = new JdbcAuditAdapter(factory);
+        var target = new MemoryTarget();
+        var jpa = new JpaAuditAdapter(factory);
+        jpa.insert(target, context);
+        jpa.update(target, context);
+        assertEquals(expected, target.insertion.at());
+        assertEquals(expected, target.update.at());
+        assertEquals(expected, jdbc.insertion(context).get("DT_FECHA_INS"));
+        assertEquals(expected, jdbc.update(context).get("DT_FECHA_UPD"));
+    }
+
+    @Test
     void updateChangesOnlyUpdateTriplet() {
         var target = new MemoryTarget();
         var adapter = new JpaAuditAdapter(new AuditValuesFactory(Clock.fixed(FIRST, ZoneOffset.UTC)));

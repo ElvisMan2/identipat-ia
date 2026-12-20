@@ -7,6 +7,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.junit.jupiter.api.AfterAll;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mnk.identipatia.audit.AuditContext;
 import com.mnk.identipatia.legal.repository.LegalDocumentHistoryRepository;
 import com.mnk.identipatia.legal.repository.LegalDocumentRepository;
 import com.mnk.identipatia.legal.repository.UserTermsAcceptanceRepository;
@@ -35,6 +36,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -57,7 +59,7 @@ class StandardSessionIntegrationTest {
 
     @DynamicPropertySource
     static void provision(DynamicPropertyRegistry registry) throws Exception {
-        database = EIsolatedDatabase.open("standard_session");
+        database = EIsolatedDatabase.open(System.getProperty("identipat.e.session.scenario", "standard_session"));
         database.register(registry);
     }
 
@@ -169,8 +171,16 @@ class StandardSessionIntegrationTest {
         assertThat(Base64.getUrlDecoder().decode(cookie.getValue())).hasSize(32);
         assertThat(stored.getTokenHash()).isNotEqualTo(cookie.getValue().getBytes(StandardCharsets.US_ASCII));
         assertThat(stored.getCreatedAt()).isBetween(before.minusSeconds(1), Instant.now().plusSeconds(1));
-        assertThat(Duration.between(stored.getCreatedAt(), stored.getExpiresAt())).isEqualTo(Duration.ofMinutes(30));
-        assertThat(Duration.between(stored.getCreatedAt(), stored.getAbsoluteExpiresAt())).isEqualTo(Duration.ofHours(8));
+        Duration expectedInactivityTtl = Duration.ofMinutes(30);
+        Duration observedInactivityTtl = Duration.between(stored.getCreatedAt(), stored.getExpiresAt());
+        assertThat(observedInactivityTtl)
+                .as("Persisted inactivity TTL, expected %s, observed %s", expectedInactivityTtl, observedInactivityTtl)
+                .isEqualTo(expectedInactivityTtl);
+        Duration expectedAbsoluteTtl = Duration.ofHours(8);
+        Duration observedAbsoluteTtl = Duration.between(stored.getCreatedAt(), stored.getAbsoluteExpiresAt());
+        assertThat(observedAbsoluteTtl)
+                .as("Persisted absolute TTL, expected %s, observed %s", expectedAbsoluteTtl, observedAbsoluteTtl)
+                .isEqualTo(expectedAbsoluteTtl);
 
         Instant oldActivity = stored.getLastActivityAt();
         Thread.sleep(5);
@@ -321,14 +331,28 @@ class StandardSessionIntegrationTest {
                 .andExpect(status().isUnauthorized()).andExpect(cookie().maxAge("IDENTIPAT_STANDARD_SESSION", 0));
 
         User expiredUser = saveUser("STANDARD", "A");
-        Cookie expiredCookie = createSession(expiredUser, csrf(), null).getResponse().getCookie("IDENTIPAT_STANDARD_SESSION");
-        StandardSession expired = sessionRepository.findByTokenHash(tokenService.hash(expiredCookie.getValue())).orElseThrow();
-        Instant now = Instant.now();
-        expired.setCreatedAt(now.minus(Duration.ofHours(1)));
-        expired.setLastActivityAt(now.minus(Duration.ofMinutes(31)));
-        expired.setExpiresAt(now.minusSeconds(1));
-        sessionRepository.saveAndFlush(fixtures().updatedByProcess(expired,
-                com.mnk.identipatia.audit.TechnicalActor.SESSION_EXPIRATION));
+        String expiredToken = tokenService.generateToken();
+        Instant createdAt = Instant.now().truncatedTo(ChronoUnit.MICROS).minus(Duration.ofHours(1));
+        StandardSession expired = new StandardSession();
+        expired.setSessionId(UUID.randomUUID());
+        expired.setUser(expiredUser);
+        expired.setTokenHash(tokenService.hash(expiredToken));
+        expired.setStatus(StandardSessionStatus.ACTIVE);
+        expired.setLastActivityAt(createdAt);
+        expired.setExpiresAt(createdAt.plus(Duration.ofMinutes(30)));
+        expired.setAbsoluteExpiresAt(createdAt.plus(Duration.ofHours(8)));
+        sessionRepository.saveAndFlush(fixtures().insertedAt(expired,
+                AuditContext.preauthenticationSessionCreate("127.0.0.1"), createdAt));
+
+        StandardSession stored = sessionRepository.findById(expired.getSessionId()).orElseThrow();
+        Instant evaluatedAt = Instant.now();
+        assertThat(stored.getStatus()).isEqualTo(StandardSessionStatus.ACTIVE);
+        assertThat(stored.getCreatedAt()).isEqualTo(createdAt);
+        assertThat(stored.getLastActivityAt()).isEqualTo(stored.getCreatedAt());
+        assertThat(stored.getExpiresAt()).isAfter(stored.getCreatedAt()).isBefore(evaluatedAt);
+        assertThat(stored.getAbsoluteExpiresAt()).isAfter(evaluatedAt);
+
+        Cookie expiredCookie = new Cookie("IDENTIPAT_STANDARD_SESSION", expiredToken);
         mockMvc.perform(get("/standard-session").cookie(expiredCookie)).andExpect(status().isUnauthorized());
         assertThat(sessionRepository.findById(expired.getSessionId()).orElseThrow().getStatus())
                 .isEqualTo(StandardSessionStatus.EXPIRED);

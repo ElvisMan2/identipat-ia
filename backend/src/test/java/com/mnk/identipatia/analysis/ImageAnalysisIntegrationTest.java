@@ -1,6 +1,7 @@
 package com.mnk.identipatia.analysis;
 
 import com.mnk.identipatia.provisioning.e.EIsolatedDatabase;
+import com.mnk.identipatia.provisioning.e.EIntegralStopListener.FunctionalScenario;
 import com.mnk.identipatia.provisioning.e.EV18Fixtures;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -19,7 +20,6 @@ import com.mnk.identipatia.analysis.repository.AnalysisImageDocumentRepository;
 import com.mnk.identipatia.analysis.repository.AnalysisInputRepository;
 import com.mnk.identipatia.analysis.repository.AnalysisRepository;
 import com.mnk.identipatia.analysis.service.AnalysisImageRetentionService;
-import com.mnk.identipatia.analysis.service.AnalysisAccessContext;
 import com.mnk.identipatia.analysis.service.AnalysisCreationPersistenceService;
 import com.mnk.identipatia.analysis.model.AnalysisInputType;
 import com.mnk.identipatia.analysis.service.ImagePreparationPort;
@@ -152,6 +152,7 @@ class ImageAnalysisIntegrationTest {
     }
 
     @Test
+    @FunctionalScenario
     void acceptedReplayPersistsNormalizedBytesOnceAndConflictsOnDescription() throws Exception {
         String key = UUID.randomUUID().toString();
         String first = mvc.perform(multipart("/analyses/image")
@@ -193,6 +194,7 @@ class ImageAnalysisIntegrationTest {
     }
 
     @Test
+    @FunctionalScenario
     void invalidPreparationReleasesClaimAndDoesNotWriteAnalysis() throws Exception {
         when(preparation.prepare(any(), eq("image/png"))).thenReturn(
                 new ImagePreparationPort.PreparedImage(NORMALIZED, "image/png", 50_000, 50_000, "fake-v1"));
@@ -220,6 +222,7 @@ class ImageAnalysisIntegrationTest {
     }
 
     @Test
+    @FunctionalScenario
     void unavailablePreparationRejectsBeforeClaimOrReservation() throws Exception {
         when(preparation.available()).thenReturn(false);
         mvc.perform(multipart("/analyses/image").file(image(ORIGINAL))
@@ -295,6 +298,7 @@ class ImageAnalysisIntegrationTest {
     }
 
     @Test
+    @FunctionalScenario
     void corruptDocumentFailsWithoutCallingProviderAndPendingDocumentSurvivesRetention() throws Exception {
         String response = mvc.perform(multipart("/analyses/image").file(image(ORIGINAL))
                         .header(HttpHeaders.AUTHORIZATION, bearer))
@@ -319,6 +323,7 @@ class ImageAnalysisIntegrationTest {
     }
 
     @Test
+    @FunctionalScenario
     void changedOriginalMediaTypeMetadataFailsBeforeInvocation() throws Exception {
         String accepted = mvc.perform(multipart("/analyses/image").file(image(ORIGINAL))
                         .header(HttpHeaders.AUTHORIZATION, bearer))
@@ -347,15 +352,17 @@ class ImageAnalysisIntegrationTest {
                 NORMALIZED, "image/png", "invalid-hash", "a".repeat(64), ORIGINAL.length,
                 10, 10, "fake-v1");
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> creation.create(
-                        AnalysisAccessContext.admin(adminUser), AnalysisInputType.IMAGE,
+                        EV18Fixtures.adminAccess(adminUser), AnalysisInputType.IMAGE,
                         null, null, mapper.createObjectNode(), null, null, invalid))
-                .isInstanceOf(RuntimeException.class);
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class)
+                .hasStackTraceContaining("CK_DOC_IMG_03");
         assertThat(analyses.count()).isZero();
         assertThat(inputs.count()).isZero();
         assertThat(images.count()).isZero();
     }
 
     @Test
+    @FunctionalScenario
     void workerPreparesImagePromptAttachmentAndRetentionOnlyDeletesTerminalImage() throws Exception {
         String response = mvc.perform(multipart("/analyses/image").file(image(ORIGINAL))
                         .header(HttpHeaders.AUTHORIZATION, bearer))
@@ -404,6 +411,7 @@ class ImageAnalysisIntegrationTest {
     }
 
     @Test
+    @FunctionalScenario
     void fakeProviderCompletesImageAnalysisWithExistingResultSchema() throws Exception {
         String accepted = mvc.perform(multipart("/analyses/image").file(image(ORIGINAL))
                         .header(HttpHeaders.AUTHORIZATION, bearer))

@@ -124,19 +124,23 @@ public final class RuntimeDatabaseChecks {
                 }
             }
         }
-        try (Statement s = c.createStatement(); ResultSet rs = s.executeQuery(
+        try (java.sql.PreparedStatement p = c.prepareStatement(
                 "SELECT has_schema_privilege(current_user, 'public', 'USAGE'), "
-                + "has_schema_privilege(current_user, '\"USR_IDENTIPAT_IA\"', 'USAGE'), "
+                + "has_schema_privilege(current_user, ?::text, 'USAGE'), "
                 + "has_schema_privilege(current_user, 'public', 'CREATE'), "
-                + "has_schema_privilege(current_user, '\"USR_IDENTIPAT_IA\"', 'CREATE'), "
+                + "has_schema_privilege(current_user, ?::text, 'CREATE'), "
                 + "has_table_privilege(current_user, 'public.flyway_schema_history', 'SELECT'), "
                 + "has_table_privilege(current_user, 'public.flyway_schema_history', 'INSERT'), "
                 + "has_table_privilege(current_user, 'public.flyway_schema_history', 'UPDATE'), "
                 + "has_table_privilege(current_user, 'public.flyway_schema_history', 'DELETE')")) {
-            rs.next(); if (!rs.getBoolean(1) || !rs.getBoolean(2) || rs.getBoolean(3)
-                    || rs.getBoolean(4) || !rs.getBoolean(5) || rs.getBoolean(6) || rs.getBoolean(7)
-                    || rs.getBoolean(8))
-                throw new SQLException("Runtime schema/history privilege mismatch");
+            p.setString(1, SchemaContract.SCHEMA);
+            p.setString(2, SchemaContract.SCHEMA);
+            try (ResultSet rs = p.executeQuery()) {
+                rs.next(); if (!rs.getBoolean(1) || !rs.getBoolean(2) || rs.getBoolean(3)
+                        || rs.getBoolean(4) || !rs.getBoolean(5) || rs.getBoolean(6) || rs.getBoolean(7)
+                        || rs.getBoolean(8))
+                    throw new SQLException("Runtime schema/history privilege mismatch");
+            }
         }
         for (String seq : SchemaContract.SEQUENCES) {
             try (java.sql.PreparedStatement p = c.prepareStatement("SELECT has_sequence_privilege(?, ?, 'USAGE'), "

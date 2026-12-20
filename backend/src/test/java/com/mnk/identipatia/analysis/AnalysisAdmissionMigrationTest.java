@@ -1,10 +1,8 @@
 package com.mnk.identipatia.analysis;
 
-import org.flywaydb.core.Flyway;
+import com.mnk.identipatia.provisioning.e.EHistoricalDatabase;
 import org.junit.jupiter.api.Test;
-import org.testcontainers.containers.PostgreSQLContainer;
 
-import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
@@ -20,14 +18,10 @@ class AnalysisAdmissionMigrationTest {
 
     @Test
     void v10BackfillsLegacyAnalysesWithCompleteAndConstrainedMappings() throws Exception {
-        try (PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16")
-                .withDatabaseName("identipat_admission_migration_test")) {
-            postgres.start();
-            Flyway.configure().dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
-                    .target("9").load().migrate();
+        try (var postgres = EHistoricalDatabase.open(EHistoricalDatabase.Scenario.ADMISSION)) {
+            postgres.migrateTo(9);
 
-            try (var connection = DriverManager.getConnection(
-                    postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())) {
+            try (var connection = postgres.connection()) {
                 OffsetDateTime migrationNow = OffsetDateTime.now(ZoneOffset.UTC).withNano(0);
                 long adminId = insertUser(connection, "ADMIN");
                 long standardId = insertUser(connection, "STANDARD");
@@ -40,8 +34,7 @@ class AnalysisAdmissionMigrationTest {
                 UUID historicalTerminal = insertAnalysis(connection, standardId, standard.sessionId(),
                         standard.consentId(), "TEXT", migrationNow.minusDays(3), "COMPLETED");
 
-                Flyway.configure().dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
-                        .target("10").load().migrate();
+                postgres.migrateTo(10);
 
                 Map<UUID, AdmissionRow> admissions = readAdmissions(connection);
                 assertThat(admissions).containsOnlyKeys(recentTerminal, historicalActive);

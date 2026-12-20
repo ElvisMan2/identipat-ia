@@ -2,6 +2,7 @@ package com.mnk.identipatia.audit;
 
 import java.time.Clock;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 
 public final class AuditValuesFactory {
     private final Clock clock;
@@ -30,6 +31,7 @@ public final class AuditValuesFactory {
         if (context == null) {
             throw new AuditContextException("Audit context is required");
         }
-        return new AuditStamp(context.actor(), clock.instant(), context.host());
+        // Both audit adapters persist these instants in microsecond-precision PostgreSQL columns.
+        return new AuditStamp(context.actor(), clock.instant().truncatedTo(ChronoUnit.MICROS), context.host());
     }
 }

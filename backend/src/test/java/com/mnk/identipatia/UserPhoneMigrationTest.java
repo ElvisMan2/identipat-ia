@@ -1,11 +1,8 @@
 package com.mnk.identipatia;
 
-import org.flywaydb.core.Flyway;
-import org.flywaydb.core.api.MigrationVersion;
+import com.mnk.identipatia.provisioning.e.EHistoricalDatabase;
 import org.junit.jupiter.api.Test;
-import org.testcontainers.containers.PostgreSQLContainer;
 
-import java.sql.DriverManager;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -15,18 +12,10 @@ class UserPhoneMigrationTest {
 
     @Test
     void v13DropsOnlyPhoneAndPreservesExistingUserAndMobilePhone() throws Exception {
-        try (PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16")
-                .withDatabaseName("identipat_user_phone_migration_test")) {
-            postgres.start();
-            Flyway.configure()
-                    .dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
-                    .locations("classpath:db/migration")
-                    .target(MigrationVersion.fromVersion("12"))
-                    .load()
-                    .migrate();
+        try (var postgres = EHistoricalDatabase.open(EHistoricalDatabase.Scenario.PHONE)) {
+            postgres.migrateTo(12);
 
-            try (var connection = DriverManager.getConnection(
-                    postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
+            try (var connection = postgres.connection();
                     var statement = connection.createStatement()) {
                 long userId;
                 try (var insertedUser = statement.executeQuery("""
@@ -60,12 +49,7 @@ class UserPhoneMigrationTest {
                              'ACCEPTED', 'TEST', '2026-01-01T00:00:00Z')
                         """.formatted(userId));
 
-                Flyway.configure()
-                        .dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
-                        .locations("classpath:db/migration")
-                        .target(MigrationVersion.fromVersion("13"))
-                        .load()
-                        .migrate();
+                postgres.migrateTo(13);
 
                 try (var columns = statement.executeQuery("""
                         SELECT column_name

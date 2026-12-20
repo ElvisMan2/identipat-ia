@@ -1,6 +1,7 @@
 package com.mnk.identipatia.analysis;
 
 import com.mnk.identipatia.provisioning.e.EIsolatedDatabase;
+import com.mnk.identipatia.provisioning.e.EIntegralStopListener.FunctionalScenario;
 import com.mnk.identipatia.provisioning.e.EV18Fixtures;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -96,7 +97,7 @@ class TextAnalysisIntegrationTest {
 
     private static EIsolatedDatabase database;
     private static final java.util.concurrent.atomic.AtomicInteger SCENARIO =
-            new java.util.concurrent.atomic.AtomicInteger();
+            new java.util.concurrent.atomic.AtomicInteger(Integer.getInteger("identipat.e.text.scenarioOffset", 0));
 
     @DynamicPropertySource
     static void provision(DynamicPropertyRegistry registry) throws Exception {
@@ -264,7 +265,7 @@ class TextAnalysisIntegrationTest {
                 .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
                 .andExpect(jsonPath("$.analysisId").value(analysisId.toString()))
                 .andExpect(jsonPath("$.reportVersion").value("diagnostic-report/1.1"))
-                .andExpect(jsonPath("$.disclaimer.version").value(2))
+                .andExpect(jsonPath("$.disclaimer.version").value(database.manifest().disclaimer().version()))
                 .andExpect(jsonPath("$.sessionId").doesNotExist())
                 .andExpect(jsonPath("$.userId").doesNotExist());
         mockMvc.perform(get("/analyses/{analysisId}/report.pdf", analysisId)
@@ -348,6 +349,7 @@ class TextAnalysisIntegrationTest {
     }
 
     @Test
+    @FunctionalScenario
     void unexpectedPdfRendererFailureReturnsControlledJsonErrorForStandardSession() throws Exception {
         Browser browser = acceptedBrowser();
         UUID analysisId = id(postAnalysis(browser,
@@ -602,6 +604,7 @@ class TextAnalysisIntegrationTest {
     }
 
     @Test
+    @FunctionalScenario
     void getPreservesHistoricalV10ResultWithoutReinterpretingIt() throws Exception {
         Browser browser = acceptedBrowser();
         UUID analysisId = id(postAnalysis(browser,
@@ -731,6 +734,7 @@ class TextAnalysisIntegrationTest {
     }
 
     @Test
+    @FunctionalScenario
     void expiredLeaseAbandonsStartedAttemptButActiveLeaseDoesNot() throws Exception {
         Browser browser = acceptedBrowser();
         UUID analysisId = id(postAnalysis(browser, "Descripción técnica extensa para recuperar un worker caído.")

@@ -1,13 +1,11 @@
 package com.mnk.identipatia.analysis;
 
-import org.flywaydb.core.Flyway;
+import com.mnk.identipatia.provisioning.e.EHistoricalDatabase;
 import org.junit.jupiter.api.Test;
-import org.testcontainers.containers.PostgreSQLContainer;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.util.HexFormat;
 import java.util.UUID;
@@ -21,15 +19,10 @@ class AnalysisImageMigrationTest {
 
     @Test
     void upgradesPopulatedV15ToV16WithoutLosingHistoricalPdfOrConstraints() throws Exception {
-        try (PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16")
-                .withDatabaseName("identipat_image_migration_test")) {
-            postgres.start();
-            var config = Flyway.configure().dataSource(postgres.getJdbcUrl(), postgres.getUsername(),
-                    postgres.getPassword());
-            config.target("15").load().migrate();
+        try (var postgres = EHistoricalDatabase.open(EHistoricalDatabase.Scenario.IMAGE)) {
+            postgres.migrateTo(15);
 
-            try (Connection connection = DriverManager.getConnection(postgres.getJdbcUrl(),
-                    postgres.getUsername(), postgres.getPassword())) {
+            try (Connection connection = postgres.connection()) {
                 long userId = insertUser(connection);
                 UUID textId = insertAnalysis(connection, userId, "TEXT");
                 UUID pdfId = insertAnalysis(connection, userId, "PDF");
@@ -44,7 +37,7 @@ class AnalysisImageMigrationTest {
                 insertIdempotency(connection, userId, "PDF", pdfId);
 
                 // A distinct Flyway migrate call upgrades the same populated database.
-                config.target("16").load().migrate();
+                postgres.migrateTo(16);
                 assertThat(singleLong(connection,
                         "SELECT COUNT(*) FROM flyway_schema_history WHERE version = '16' AND success"))
                         .isEqualTo(1);

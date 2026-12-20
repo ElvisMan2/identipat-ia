@@ -82,7 +82,9 @@ public class StandardSessionService {
             throw new AuditContextException("Session creation audit context is required");
         }
         String verifiedClientIp = insertionContext.host();
-        Instant now = clock.instant();
+        StandardSession session = new StandardSession();
+        auditAdapter.insert(session, insertionContext);
+        Instant now = session.getCreatedAt();
         Optional<StandardSession> previousSession = resolver.resolveValidForRotation(presentedToken);
         previousSession.ifPresent(previous -> {
             auditAdapter.update(previous,
@@ -100,7 +102,6 @@ public class StandardSessionService {
             expiresAt = absoluteExpiresAt;
         }
 
-        StandardSession session = new StandardSession();
         session.setSessionId(UUID.randomUUID());
         session.setUser(user);
         session.setTokenHash(tokenService.hash(rawToken));
@@ -108,7 +109,6 @@ public class StandardSessionService {
         session.setLastActivityAt(now);
         session.setExpiresAt(expiresAt);
         session.setAbsoluteExpiresAt(absoluteExpiresAt);
-        auditAdapter.insert(session, insertionContext);
         sessionRepository.save(session);
 
         return new CreatedSession(rawToken, sessionResponse(session), previousSession.isPresent());

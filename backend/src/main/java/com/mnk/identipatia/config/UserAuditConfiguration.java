@@ -26,13 +26,18 @@ public class UserAuditConfiguration {
     }
 
     @Bean
-    public JpaAuditAdapter jpaAuditAdapter(Clock clock) {
-        return new JpaAuditAdapter(new AuditValuesFactory(clock));
+    public AuditValuesFactory auditValuesFactory(Clock clock) {
+        return new AuditValuesFactory(clock);
     }
 
     @Bean
-    public JdbcAuditAdapter jdbcAuditAdapter(Clock clock) {
-        return new JdbcAuditAdapter(new AuditValuesFactory(clock));
+    public JpaAuditAdapter jpaAuditAdapter(AuditValuesFactory values) {
+        return new JpaAuditAdapter(values);
+    }
+
+    @Bean
+    public JdbcAuditAdapter jdbcAuditAdapter(AuditValuesFactory values) {
+        return new JdbcAuditAdapter(values);
     }
 
     @Bean

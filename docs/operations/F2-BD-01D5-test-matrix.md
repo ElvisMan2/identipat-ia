@@ -1,5 +1,7 @@
 # F2-BD-01D.5: matriz trazable E01–E09
 
+La ejecución y custodia de evidencia de F2-BD-01E se documenta en [F2-BD-01E-validation.md](F2-BD-01E-validation.md). Esta matriz sigue siendo el contrato de métodos, parámetros y aserciones; el enlace no declara ejecución dinámica.
+
 **Corte D.5-C, 18/12/2026. Estado: preparación implementada; integración NO EJECUTADA; V18 NO APLICADA.** Las 17 clases Spring adaptadas en D.5-A/B se conservan. El harness, diez escenarios E02, negativos D.4 y firma física ampliada compilan. Cuatro pruebas puras validan firmas físicas y escritores. Los resultados DB, Flyway, TLS, ACL, Hibernate, HTTP y concurrencia son evidencia reservada para E. [Procedimiento y comandos futuros](F2-BD-01D5-e-runbook.md).
 
 ## Clasificación y aislamiento

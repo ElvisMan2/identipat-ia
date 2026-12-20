@@ -135,6 +135,30 @@ class StandardSessionServiceAuditTest {
     }
 
     @Test
+    void creationUsesThePersistedAuditInstantForBothConfiguredTtls() {
+        Clock advancing = mock(Clock.class);
+        when(advancing.getZone()).thenReturn(ZoneOffset.UTC);
+        when(advancing.instant()).thenReturn(NOW.plusNanos(789), NOW.plusNanos(345_789));
+        var auditedService = new StandardSessionService(users, sessions, terms,
+                tokens, resolver, properties, advancing, new JpaAuditAdapter(new AuditValuesFactory(advancing)));
+        when(users.findByDoi("document")).thenReturn(Optional.of(user(17L)));
+        when(resolver.resolveValidForRotation(null)).thenReturn(Optional.empty());
+        when(tokens.generateToken()).thenReturn("new-token");
+        when(tokens.hash("new-token")).thenReturn(new byte[] {1, 2, 3});
+
+        auditedService.create(request(), null, AuditContext.preauthenticationSessionCreate(CLIENT_IP));
+
+        ArgumentCaptor<StandardSession> saved = ArgumentCaptor.forClass(StandardSession.class);
+        verify(sessions).save(saved.capture());
+        var session = saved.getValue();
+        assertEquals(properties.getInactivityTimeout(), Duration.between(session.getCreatedAt(), session.getExpiresAt()));
+        assertEquals(properties.getAbsoluteTimeout(), Duration.between(session.getCreatedAt(), session.getAbsoluteExpiresAt()));
+        assertEquals(NOW, session.getCreatedAt());
+        assertEquals(session.getCreatedAt(), session.getLastActivityAt());
+        verify(advancing, times(1)).instant();
+    }
+
+    @Test
     void rotationUsesVerifiedPreviousOwnerForCloseAndPreauthenticationForNewInsert() {
         User user = user(17L);
         StandardSession previous = session();

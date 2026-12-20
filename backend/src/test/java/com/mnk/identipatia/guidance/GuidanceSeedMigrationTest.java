@@ -1,13 +1,11 @@
 package com.mnk.identipatia.guidance;
 
+import com.mnk.identipatia.provisioning.e.EHistoricalDatabase;
 import com.mnk.identipatia.analysis.result.v2.ProtectionType;
 import com.mnk.identipatia.guidance.service.ProtectionGuideContentHasher;
-import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
-import org.testcontainers.containers.PostgreSQLContainer;
 
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -19,15 +17,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 class GuidanceSeedMigrationTest {
     @Test
     void v17PublishesUpdatedPatentGuidesAsNewVersionsWithValidHashes() throws Exception {
-        try (PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16")
-                .withDatabaseName("identipat_guidance_seed_migration_test")) {
-            postgres.start();
-            Flyway.configure().dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
-                    .locations("classpath:db/migration").target("17").load().migrate();
+        try (var postgres = EHistoricalDatabase.open(EHistoricalDatabase.Scenario.GUIDES)) {
+            postgres.migrateTo(17);
 
             Map<String, List<GuideVersion>> guidesByType = new LinkedHashMap<>();
-            try (var connection = DriverManager.getConnection(postgres.getJdbcUrl(), postgres.getUsername(),
-                    postgres.getPassword())) {
+            try (var connection = postgres.connection()) {
                 try (var statement = connection.createStatement();
                         var rows = statement.executeQuery("""
                             select guide.protection_type, guide.version, guide.status, guide.short_description,

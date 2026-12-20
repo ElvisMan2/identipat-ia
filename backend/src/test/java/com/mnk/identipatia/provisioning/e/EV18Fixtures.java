@@ -1,12 +1,15 @@
 package com.mnk.identipatia.provisioning.e;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.mnk.identipatia.analysis.service.AnalysisAccessContext;
 import com.mnk.identipatia.audit.AuditContext;
 import com.mnk.identipatia.audit.AuditTarget;
 import com.mnk.identipatia.audit.AuditValuesFactory;
 import com.mnk.identipatia.audit.JpaAuditAdapter;
 import com.mnk.identipatia.audit.TechnicalActor;
 import com.mnk.identipatia.audit.TechnicalIdentityProvider;
+import com.mnk.identipatia.model.StandardSession;
+import com.mnk.identipatia.model.User;
 import com.mnk.identipatia.provisioning.DbIdentity;
 import com.mnk.identipatia.provisioning.RuntimeDatabaseChecks;
 import com.mnk.identipatia.provisioning.SchemaContract;
@@ -34,6 +37,14 @@ public final class EV18Fixtures {
 
     public AuditContext admin() {
         return AuditContext.admin(initialAdminId(), IP);
+    }
+
+    public static AnalysisAccessContext adminAccess(User admin) {
+        return AnalysisAccessContext.admin(admin, AuditContext.admin(admin.getUserId(), IP));
+    }
+
+    public static AnalysisAccessContext standardAccess(User user, StandardSession session) {
+        return AnalysisAccessContext.standard(user, session, AuditContext.standard(user.getUserId(), IP));
     }
 
     public <T extends AuditTarget> T inserted(T entity) {

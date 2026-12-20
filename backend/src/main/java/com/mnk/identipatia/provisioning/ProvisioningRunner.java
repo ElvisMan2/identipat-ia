@@ -12,6 +12,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Instant;
+import java.util.Map;
 
 /** One-shot creation. Failure leaves the destination closed for operator inspection. */
 public final class ProvisioningRunner {
@@ -76,10 +77,12 @@ public final class ProvisioningRunner {
         }
     }
 
-    static FluentConfiguration flywayOptions() {
+    public static FluentConfiguration flywayOptions() {
         return Flyway.configure().locations("classpath:db/migration")
                 .defaultSchema("public").schemas("public").table("flyway_schema_history")
                 .validateOnMigrate(true).baselineOnMigrate(false).cleanDisabled(true)
+                // The history connection must not retain a transaction lock on the table V18 alters.
+                .configuration(Map.of("flyway.postgresql.transactional.lock", "false"))
                 .outOfOrder(false).target("18");
     }
 

@@ -38,6 +38,33 @@ class ProvisioningTargetTest {
                 .require(target(), id.user(), id.oid()));
     }
 
+    @Test void acceptsPostgresHostPrefixesAndPreservesExactIdentityComparison() {
+        var ipv4 = new ProvisioningTarget("E_ISOLATED", "localhost", 55432, "identipat_e_new",
+                "postgres", "control", "migrator", "runtime", OP, "approval:fixture-1234",
+                "172.17.0.3/32");
+        var ipv6 = new ProvisioningTarget("F_INSTITUTIONAL", "db.example.org", 5432, "identipat_e_new",
+                "postgres", "control", "migrator", "runtime", OP, "approval:fixture-1234",
+                "2001:db8::3/128");
+        assertEquals("172.17.0.3/32", ipv4.expectedServerAddress());
+        assertEquals("2001:db8::3/128", ipv6.expectedServerAddress());
+        var exact = new DbIdentity("identipat_e_new", 314L, "172.17.0.3/32", 55432,
+                "migrator", 160000, false, java.time.Instant.parse("2026-12-18T10:00:00Z"), true);
+        assertDoesNotThrow(() -> exact.require(ipv4, "migrator", 314));
+        assertThrows(IllegalStateException.class, () -> new DbIdentity("identipat_e_new", 314L,
+                "172.17.0.3", 55432, "migrator", 160000, false, exact.databaseTime(), true)
+                .require(ipv4, "migrator", 314));
+    }
+
+    @Test void rejectsInvalidIpLiteralsDnsAndNonHostMasks() {
+        for (String address : java.util.List.of("db.example.org", "256.1.2.3", "192.0.2.1/24",
+                "192.0.2.1/128", "192.0.2.01", "2001:db8::1/64", "2001:db8::1/32",
+                "2001:db8::gg/128", "2001:db8::1%eth0", "1.2.3/32", "1.2.3.4/32/32")) {
+            assertThrows(IllegalArgumentException.class, () -> new ProvisioningTarget("E_ISOLATED",
+                    "localhost", 55432, "identipat_e_new", "postgres", "control", "migrator",
+                    "runtime", OP, "approval:fixture-1234", address), address);
+        }
+    }
+
     @Test void rejectsWrongServerVersionAddressPortAndIndirectRole() {
         var id = new DbIdentity("identipat_e_new", 314L, "192.0.2.10", 5432,
                 "identipat_migrator", 160000, false, java.time.Instant.parse("2026-12-18T10:00:00Z"), true);

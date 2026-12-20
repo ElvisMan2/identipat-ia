@@ -138,8 +138,7 @@ public class AnalysisCreationPersistenceService {
             imageDocumentRepository.saveAndFlush(document);
         }
 
-        return new AnalysisCreatedResponse(analysisId, AnalysisStatus.RECEIVED,
-                analysis.getCreatedAt().truncatedTo(ChronoUnit.MICROS));
+        return new AnalysisCreatedResponse(analysisId, AnalysisStatus.RECEIVED, analysis.getCreatedAt());
     }
 
     public record PdfDocumentPayload(byte[] content, String mediaType, String sha256) {

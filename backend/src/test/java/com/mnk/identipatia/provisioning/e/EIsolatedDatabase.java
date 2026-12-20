@@ -19,12 +19,14 @@ import org.springframework.mock.env.MockEnvironment;
 import org.springframework.jdbc.datasource.DelegatingDataSource;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.DockerClientFactory;
 import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.utility.DockerImageName;
 import com.github.dockerjava.api.model.ExposedPort;
 import com.github.dockerjava.api.model.HostConfig;
 import com.github.dockerjava.api.model.PortBinding;
 import com.github.dockerjava.api.model.Ports;
+import com.github.dockerjava.api.exception.NotFoundException;
 import org.flywaydb.core.Flyway;
 
 import javax.sql.DataSource;
@@ -61,6 +63,7 @@ public final class EIsolatedDatabase implements AutoCloseable {
     private static final String KEY = "/tmp/d5-server.key";
 
     private final FixedPortPostgres container;
+    private final String scenario;
     private final Path tlsDirectory;
     private final String runtimeUrl;
     private final String runtimePassword;
@@ -72,12 +75,13 @@ public final class EIsolatedDatabase implements AutoCloseable {
     private final ProvisioningRunner.Receipt receipt;
     private final boolean contractNegativesChecked;
 
-    private EIsolatedDatabase(FixedPortPostgres container, Path tlsDirectory, String runtimeUrl,
+    private EIsolatedDatabase(FixedPortPostgres container, String scenario, Path tlsDirectory, String runtimeUrl,
             String runtimePassword, Path openAuthorization, String openSha256,
             DataSource migrator, BootstrapManifest manifest,
             ProvisioningTarget target, ProvisioningRunner.Receipt receipt,
             boolean contractNegativesChecked) {
         this.container = container;
+        this.scenario = scenario;
         this.tlsDirectory = tlsDirectory;
         this.runtimeUrl = runtimeUrl;
         this.runtimePassword = runtimePassword;
@@ -99,6 +103,7 @@ public final class EIsolatedDatabase implements AutoCloseable {
     }
 
     private static EIsolatedDatabase open(String scenario, boolean contractNegatives) throws Exception {
+        EIntegralStopListener.requireNewDestination();
         if (scenario == null || !scenario.matches("[a-z0-9_]{1,32}"))
             throw new IllegalArgumentException("Scenario identifier required");
         int port = Integer.parseInt(required("IDENTIPAT_E_PORT"));
@@ -117,22 +122,10 @@ public final class EIsolatedDatabase implements AutoCloseable {
         Path tlsDirectory = Files.createTempDirectory("identipat-d5-tls-");
         FixedPortPostgres container = new FixedPortPostgres(port, controlPassword);
         try {
-            container.start();
-            if (container.getMappedPort(port) != port || !localHost(container.getHost()))
-                throw new IllegalStateException("Testcontainers endpoint is not local and exact");
-            Path rootCertificate = tlsDirectory.resolve("root.crt");
-            container.copyFileFromContainer(CERT, rootCertificate.toString());
-            String maintenanceUrl = jdbc(container.getHost(), port, "postgres", rootCertificate);
-            DataSource control = new DriverDataSource(maintenanceUrl, CONTROL, controlPassword);
-            DbIdentity observed;
-            try (Connection c = control.getConnection()) {
-                observed = DbIdentity.read(c);
-                if (!"postgres".equals(observed.database()) || !CONTROL.equals(observed.user())
-                        || observed.port() != port || observed.serverVersion() < 160000
-                        || observed.serverVersion() >= 170000 || observed.recovery()
-                        || !observed.directRole())
-                    throw new IllegalStateException("Isolated maintenance identity differs");
-            }
+            var maintenance = startMaintenance(container, port, controlPassword, tlsDirectory);
+            Path rootCertificate = maintenance.certificate();
+            DataSource control = maintenance.control();
+            DbIdentity observed = maintenance.identity();
             // The operator approves the exact observation through a separate channel. The
             // process never computes an approval digest or fills target/manifest/open JSON.
             observation(approvals, "01-target-observation.json", Map.of(
@@ -293,7 +286,8 @@ public final class EIsolatedDatabase implements AutoCloseable {
                         .withProperty("spring.datasource.username", RUNTIME)
                         .withProperty("spring.datasource.password", runtimePassword);
                 RuntimeGate.requireReady(gateEnvironment);
-                return new EIsolatedDatabase(container, tlsDirectory, runtimeUrl,
+                EIntegralStopListener.authorized(scenario);
+                return new EIsolatedDatabase(container, scenario, tlsDirectory, runtimeUrl,
                         runtimePassword, approvals.resolve("open.json"), approvedOpen.sha256(),
                         migrator, approvedManifest.value(), target, receipt, contractNegatives);
             } finally {
@@ -308,8 +302,39 @@ public final class EIsolatedDatabase implements AutoCloseable {
 
     /** Pericial V17 staging only; the production runner deliberately remains fixed at V18. */
     public static StagedV17 stageV17(String scenario) throws Exception {
-        if (scenario == null || !scenario.matches("e02_[a-z0-9_]{1,27}"))
+        if (scenario == null || !(scenario.matches("e02_[a-z0-9_]{1,27}")
+                || scenario.matches("pilot_p0[1-4]")))
             throw new IllegalArgumentException("E02 scenario identifier required");
+        var staged = stageBeforeV18(scenario, false);
+        try {
+            DataSource bound = new BoundFlywayDataSource(staged.migrator(), staged.target(),
+                    staged.oid(), staged.startedAt().toString());
+            Flyway flyway = stagedFlyway(bound, "17");
+            MigrationIntegrity.require(flyway.info().all());
+            flyway.migrate();
+            flyway.validate();
+            try (Connection c = staged.migrator().getConnection(); Statement s = c.createStatement();
+                 ResultSet rows = s.executeQuery("SELECT count(*) FROM public.flyway_schema_history "
+                         + "WHERE success AND version ~ '^([1-9]|1[0-7])$'")) {
+                DbIdentity.read(c).require(staged.target(), MIGRATOR, staged.oid());
+                rows.next();
+                if (rows.getLong(1) != 17)
+                    throw new IllegalStateException("E02 V17 history incomplete");
+            }
+            return new StagedV17(staged.container(), staged.tlsDirectory(), staged.target(), staged.migrator(),
+                    staged.control(), staged.oid(), staged.startedAt());
+        } catch (Exception failure) {
+            staged.container().stop();
+            deleteTls(staged.tlsDirectory());
+            throw failure;
+        }
+    }
+
+    private record StagedTarget(FixedPortPostgres container, Path tlsDirectory, ProvisioningTarget target,
+                                DataSource migrator, DataSource control, long oid, Instant startedAt) {}
+
+    private static StagedTarget stageBeforeV18(String scenario, boolean historical) throws Exception {
+        EIntegralStopListener.requireNewDestination();
         int port = Integer.parseInt(required("IDENTIPAT_E_PORT"));
         if (port < 1024 || port > 65535) throw new IllegalArgumentException("Invalid E port");
         Path approvals = externalDirectory(required("IDENTIPAT_E_APPROVAL_DIR")).resolve(scenario);
@@ -326,22 +351,10 @@ public final class EIsolatedDatabase implements AutoCloseable {
         Path tlsDirectory = Files.createTempDirectory("identipat-d5-e02-tls-");
         FixedPortPostgres container = new FixedPortPostgres(port, controlPassword);
         try {
-            container.start();
-            if (container.getMappedPort(port) != port || !localHost(container.getHost()))
-                throw new IllegalStateException("E02 endpoint is not local and exact");
-            Path certificate = tlsDirectory.resolve("root.crt");
-            container.copyFileFromContainer(CERT, certificate.toString());
-            DataSource control = new DriverDataSource(jdbc(container.getHost(), port,
-                    "postgres", certificate), CONTROL, controlPassword);
-            DbIdentity observed;
-            try (Connection c = control.getConnection()) {
-                observed = DbIdentity.read(c);
-                if (!"postgres".equals(observed.database()) || !CONTROL.equals(observed.user())
-                        || observed.port() != port || observed.serverVersion() < 160000
-                        || observed.serverVersion() >= 170000 || observed.recovery()
-                        || !observed.directRole())
-                    throw new IllegalStateException("E02 maintenance identity differs");
-            }
+            var maintenance = startMaintenance(container, port, controlPassword, tlsDirectory);
+            Path certificate = maintenance.certificate();
+            DataSource control = maintenance.control();
+            DbIdentity observed = maintenance.identity();
             observation(approvals, "01-target-observation.json", Map.of(
                     "scenario", scenario, "host", container.getHost(), "port", port,
                     "serverAddress", observed.address(), "controlRole", CONTROL,
@@ -354,9 +367,20 @@ public final class EIsolatedDatabase implements AutoCloseable {
                     || !"postgres".equals(target.maintenanceDatabase())
                     || !CONTROL.equals(target.controlRole()) || !MIGRATOR.equals(target.migratorRole())
                     || !RUNTIME.equals(target.runtimeRole())
-                    || !target.database().matches("d5_[a-z0-9_]{1,40}"))
-                throw new IllegalStateException("Approved E02 target differs");
+                    || !target.database().matches("d5_[a-z0-9_]{1,40}")
+                    || (historical && !("d5_" + scenario).equals(target.database())))
+                throw new IllegalStateException("Approved pre-V18 target differs");
+            long expectedOid = 0;
             try (Connection c = control.getConnection(); Statement s = c.createStatement()) {
+                if (historical) {
+                    DbIdentity current = DbIdentity.read(c);
+                    if (!observed.database().equals(current.database()) || observed.oid() != current.oid()
+                            || !observed.address().equals(current.address()) || observed.port() != current.port()
+                            || !CONTROL.equals(current.user()) || !current.directRole() || current.recovery()
+                            || observed.serverVersion() != current.serverVersion()) {
+                        throw new IllegalStateException("Historical maintenance identity differs");
+                    }
+                }
                 s.execute("CREATE ROLE " + ProvisioningTarget.identifier(MIGRATOR)
                         + " LOGIN PASSWORD '" + migratorPassword + "'");
                 s.execute("CREATE ROLE " + ProvisioningTarget.identifier(RUNTIME)
@@ -382,6 +406,17 @@ public final class EIsolatedDatabase implements AutoCloseable {
                     s.execute("GRANT CONNECT ON DATABASE " + db + " TO "
                             + ProvisioningTarget.identifier(MIGRATOR));
                     s.execute("ALTER DATABASE " + db + " WITH ALLOW_CONNECTIONS true");
+                    if (historical) {
+                        try (PreparedStatement query = c.prepareStatement(
+                                "SELECT oid FROM pg_database WHERE datname=? AND datdba=(SELECT oid FROM pg_roles WHERE rolname=?)")) {
+                            query.setString(1, target.database());
+                            query.setString(2, MIGRATOR);
+                            try (ResultSet rows = query.executeQuery()) {
+                                if (!rows.next() || (expectedOid = rows.getLong(1)) <= 0)
+                                    throw new IllegalStateException("Historical destination OID or owner missing");
+                            }
+                        }
+                    }
                 } finally {
                     try (PreparedStatement unlock = c.prepareStatement(
                             "SELECT pg_advisory_unlock(hashtextextended(?, 0))")) {
@@ -396,24 +431,11 @@ public final class EIsolatedDatabase implements AutoCloseable {
             try (Connection c = migrator.getConnection()) {
                 DbIdentity identity = DbIdentity.read(c);
                 oid = identity.oid();
-                identity.require(target, MIGRATOR, oid);
+                identity.require(target, MIGRATOR, historical ? expectedOid : oid);
                 SchemaContract.requireFresh(c);
                 startedAt = identity.databaseTime();
             }
-            DataSource bound = new BoundFlywayDataSource(migrator, target, oid, startedAt.toString());
-            Flyway flyway = stagedFlyway(bound, "17");
-            MigrationIntegrity.require(flyway.info().all());
-            flyway.migrate();
-            flyway.validate();
-            try (Connection c = migrator.getConnection(); Statement s = c.createStatement();
-                 ResultSet rows = s.executeQuery("SELECT count(*) FROM public.flyway_schema_history "
-                         + "WHERE success AND version ~ '^([1-9]|1[0-7])$'")) {
-                DbIdentity.read(c).require(target, MIGRATOR, oid);
-                rows.next();
-                if (rows.getLong(1) != 17)
-                    throw new IllegalStateException("E02 V17 history incomplete");
-            }
-            return new StagedV17(container, tlsDirectory, target, migrator, control, oid, startedAt);
+            return new StagedTarget(container, tlsDirectory, target, migrator, control, oid, startedAt);
         } catch (Exception failure) {
             container.stop();
             deleteTls(tlsDirectory);
@@ -421,11 +443,51 @@ public final class EIsolatedDatabase implements AutoCloseable {
         }
     }
 
+    static HistoricalTarget openHistorical(String scenario) throws Exception {
+        EIntegralStopListener.requireScopeExpiry(Instant.now(), System.getProperty("identipat.e.scope.expiresUtc"));
+        if (!Boolean.getBoolean(EIntegralStopListener.ENABLED))
+            throw new IllegalStateException("Historical E requires the supervised stop gate");
+        var staged = stageBeforeV18(scenario, true);
+        return new HistoricalTarget(staged);
+    }
+
+    static final class HistoricalTarget implements AutoCloseable {
+        private final StagedTarget staged;
+        private final DataSource verified;
+
+        private HistoricalTarget(StagedTarget staged) {
+            this.staged = staged;
+            verified = new DelegatingDataSource(staged.migrator()) {
+                @Override public Connection getConnection() throws SQLException {
+                    EIntegralStopListener.requireDestinationStart();
+                    Connection connection = super.getConnection();
+                    try {
+                        DbIdentity.read(connection).require(staged.target(), MIGRATOR, staged.oid());
+                        return connection;
+                    } catch (SQLException | RuntimeException failure) {
+                        try { connection.close(); } catch (SQLException close) { failure.addSuppressed(close); }
+                        throw failure;
+                    }
+                }
+            };
+        }
+
+        DataSource dataSource() { return verified; }
+
+        void recordHistory(String scenario, java.util.List<Integer> versions) throws Exception {
+            EIntegralStopListener.requireDestinationStart();
+            Path directory = externalDirectory(required("IDENTIPAT_E_APPROVAL_DIR")).resolve(scenario);
+            observation(directory, "historical-result.json", Map.of(
+                    "scenario", scenario, "database", staged.target().database(),
+                    "operationId", staged.target().operationId().toString(), "oid", staged.oid(),
+                    "containerId", staged.container().getContainerId(), "versions", versions));
+        }
+
+        @Override public void close() { stopAndVerifyCleanup(staged.container(), staged.tlsDirectory()); }
+    }
+
     private static Flyway stagedFlyway(DataSource source, String version) {
-        return Flyway.configure().locations("classpath:db/migration")
-                .defaultSchema("public").schemas("public").table("flyway_schema_history")
-                .validateOnMigrate(true).baselineOnMigrate(false).cleanDisabled(true)
-                .outOfOrder(false).target(version).dataSource(source).load();
+        return ProvisioningRunner.flywayOptions().target(version).dataSource(source).load();
     }
 
     public static final class StagedV17 implements AutoCloseable {
@@ -465,6 +527,34 @@ public final class EIsolatedDatabase implements AutoCloseable {
             flyway.migrate();
         }
 
+        public void attemptV18Pilot(String applicationPrefix, boolean sessionLock,
+                String overrideGuc, String overrideValue) throws Exception {
+            if (!target.database().matches("d5_pilot_p0[1-4]")
+                    || !applicationPrefix.matches("pilot_p0[1-4]"))
+                throw new IllegalArgumentException("Pilot destination required");
+            DataSource tagged = new PilotTaggedDataSource(migrator, applicationPrefix);
+            DataSource source = new BoundFlywayDataSource(tagged, target, oid, startedAt.toString());
+            if (overrideGuc != null) source = new GucOverrideDataSource(source, overrideGuc, overrideValue);
+            var options = ProvisioningRunner.flywayOptions();
+            if (!sessionLock) {
+                options.configuration(Map.of("flyway.postgresql.transactional.lock", "true"));
+            }
+            Flyway flyway = options.dataSource(source).load();
+            MigrationIntegrity.require(flyway.info().all());
+            flyway.migrate();
+            flyway.validate();
+        }
+
+        public long successfulHistoryCount() throws SQLException {
+            try (Connection c = migrator.getConnection(); Statement s = c.createStatement();
+                 ResultSet rs = s.executeQuery("SELECT count(*) FROM public.flyway_schema_history WHERE success")) {
+                DbIdentity.read(c).require(target, MIGRATOR, oid);
+                rs.next(); return rs.getLong(1);
+            }
+        }
+
+        public DataSource controlDataSource() { return control; }
+
         public void attemptV18Against(ProvisioningTarget claimedTarget) throws Exception {
             DataSource source = new BoundFlywayDataSource(
                     migrator, claimedTarget, oid, startedAt.toString());
@@ -474,8 +564,36 @@ public final class EIsolatedDatabase implements AutoCloseable {
         }
 
         @Override public void close() {
-            container.stop();
-            deleteTls(tlsDirectory);
+            stopAndVerifyCleanup(container, tlsDirectory);
+        }
+    }
+
+    private static final class PilotTaggedDataSource extends DelegatingDataSource {
+        private static final java.util.concurrent.atomic.AtomicInteger NEXT = new java.util.concurrent.atomic.AtomicInteger();
+        private final String prefix;
+        private PilotTaggedDataSource(DataSource source, String prefix) { super(source); this.prefix = prefix; }
+        @Override public Connection getConnection() throws SQLException {
+            Connection c = super.getConnection();
+            String name = prefix + "_" + NEXT.incrementAndGet();
+            try (PreparedStatement p = c.prepareStatement(
+                    "SELECT pg_catalog.set_config('application_name', ?, false), pg_backend_pid()")) {
+                p.setString(1, name);
+                try (ResultSet rows = p.executeQuery()) {
+                    rows.next();
+                    String line = "{\"application_name\":\"" + name + "\",\"pid\":" + rows.getInt(2) + "}\n";
+                    Path path = Path.of(required("IDENTIPAT_E_PILOT_EVIDENCE"));
+                    synchronized (PilotTaggedDataSource.class) {
+                        Files.writeString(path, line, StandardCharsets.UTF_8,
+                                java.nio.file.StandardOpenOption.CREATE,
+                                java.nio.file.StandardOpenOption.APPEND);
+                    }
+                }
+                return c;
+            } catch (Exception failure) {
+                c.close();
+                if (failure instanceof SQLException sql) throw sql;
+                throw new SQLException("Pilot connection tagging failed", failure);
+            }
         }
     }
 
@@ -530,8 +648,48 @@ public final class EIsolatedDatabase implements AutoCloseable {
     }
 
     @Override public void close() {
+        stopAndVerifyCleanup(container, tlsDirectory);
+        EIntegralStopListener.cleanedUp(scenario);
+    }
+
+    private static void stopAndVerifyCleanup(FixedPortPostgres container, Path tlsDirectory) {
+        String containerId = container.getContainerId();
         container.stop();
         deleteTls(tlsDirectory);
+        if (Boolean.getBoolean(EIntegralStopListener.ENABLED)) {
+            if (containerId == null || !Files.notExists(tlsDirectory)) {
+                throw new IllegalStateException("E destination or TLS cleanup could not be verified");
+            }
+            try {
+                DockerClientFactory.instance().client().inspectContainerCmd(containerId).exec();
+                throw new IllegalStateException("E destination is still present after cleanup");
+            } catch (NotFoundException removed) { /* Docker confirmed removal of this container. */ }
+        }
+    }
+
+    private record Maintenance(Path certificate, DataSource control, DbIdentity identity) {}
+
+    private static Maintenance startMaintenance(FixedPortPostgres container, int port,
+            String controlPassword, Path tlsDirectory) throws Exception {
+        EIntegralStopListener.requireDestinationStart();
+        container.start();
+        if (container.getMappedPort(port) != port || !localHost(container.getHost()))
+            throw new IllegalStateException("Testcontainers endpoint is not local and exact");
+        Path certificate = tlsDirectory.resolve("root.crt");
+        container.copyFileFromContainer(CERT, certificate.toString());
+        String url = jdbc(container.getHost(), port, "postgres", certificate);
+        // Only the initial login is retryable. Identity is checked once, on that verified TLS connection.
+        try (Connection connection = EPostgresReadiness.connect(timeout ->
+                new DriverDataSource(url + "&loginTimeout=" + (timeout.toMillis() / 1000.0)
+                        + "&connectTimeout=2&socketTimeout=2", CONTROL, controlPassword).getConnection())) {
+            DbIdentity observed = DbIdentity.read(connection);
+            if (!"postgres".equals(observed.database()) || !CONTROL.equals(observed.user())
+                    || observed.port() != port || observed.serverVersion() < 160000
+                    || observed.serverVersion() >= 170000 || observed.recovery()
+                    || !observed.directRole())
+                throw new IllegalStateException("Isolated maintenance identity differs");
+            return new Maintenance(certificate, new DriverDataSource(url, CONTROL, controlPassword), observed);
+        }
     }
 
     private static String jdbc(String host, int port, String database, Path certificate) {
@@ -686,6 +844,7 @@ public final class EIsolatedDatabase implements AutoCloseable {
                     + " && exec docker-entrypoint.sh postgres -p " + port
                     + " -c ssl=on -c ssl_cert_file=" + CERT + " -c ssl_key_file=" + KEY;
             withCommand("bash", "-ec", script);
+            withStartupAttempts(1);
             waitingFor(Wait.forListeningPort().withStartupTimeout(Duration.ofMinutes(2)));
         }
     }

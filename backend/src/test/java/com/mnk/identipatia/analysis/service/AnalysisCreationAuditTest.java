@@ -24,7 +24,7 @@ class AnalysisCreationAuditTest {
     private final AnalysisPdfDocumentRepository pdfs = mock(AnalysisPdfDocumentRepository.class);
     private final AnalysisImageDocumentRepository images = mock(AnalysisImageDocumentRepository.class);
     private final Instant now = Instant.parse("2026-12-18T10:00:00.123456Z");
-    private final Clock clock = Clock.fixed(now, ZoneOffset.UTC);
+    private final Clock clock = Clock.fixed(now.plusNanos(999), ZoneOffset.UTC);
     private final AnalysisCreationPersistenceService service = new AnalysisCreationPersistenceService(
             analyses, inputs, pdfs, images, clock, new JpaAuditAdapter(new AuditValuesFactory(clock)));
 
@@ -52,6 +52,8 @@ class AnalysisCreationAuditTest {
             assertInsertion(analysis.getValue(), actor);
             assertInsertion(input.getValue(), actor);
             assertThat(created.createdAt()).isEqualTo(now);
+            assertThat(analysis.getValue().getCreatedAt()).isEqualTo(created.createdAt());
+            assertThat(input.getValue().getCreatedAt()).isEqualTo(created.createdAt());
             assertThat(created.analysisId()).isEqualTo(analysis.getValue().getAnalysisId());
             clearInvocations(analyses, inputs);
         }

@@ -1,6 +1,7 @@
 package com.mnk.identipatia.provisioning;
 
 import org.junit.jupiter.api.Test;
+import org.flywaydb.core.internal.database.postgresql.PostgreSQLConfigurationExtension;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
@@ -13,6 +14,14 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class ProvisioningRunnerTest {
+    @Test void flywayUsesSessionAdvisoryLocksAndKeepsMigrationTransactions() {
+        var config = ProvisioningRunner.flywayOptions();
+        var postgres = config.getPluginRegister()
+                .getPlugin(PostgreSQLConfigurationExtension.class);
+        assertFalse(postgres.isTransactionalLock());
+        assertTrue(config.isExecuteInTransaction());
+    }
+
     @Test void flywayConfigurationIsExactBeforeAnyConnection() throws Exception {
         var config = ProvisioningRunner.flywayOptions();
         assertEquals("public", config.getDefaultSchema());

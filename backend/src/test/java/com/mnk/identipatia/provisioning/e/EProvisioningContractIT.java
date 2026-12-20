@@ -1,5 +1,6 @@
 package com.mnk.identipatia.provisioning.e;
 
+import com.mnk.identipatia.provisioning.BootstrapManifest;
 import com.mnk.identipatia.provisioning.DbIdentity;
 import com.mnk.identipatia.provisioning.PrivilegePlan;
 import com.mnk.identipatia.provisioning.RuntimeDatabaseChecks;
@@ -18,6 +19,7 @@ import java.sql.Statement;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -28,7 +30,8 @@ class EProvisioningContractIT {
     private static EIsolatedDatabase database;
 
     @BeforeAll static void provision() throws Exception {
-        database = EIsolatedDatabase.openContract("provisioning_contract");
+        database = EIsolatedDatabase.openContract(
+                System.getProperty("identipat.e.contract.scenario", "provisioning_contract"));
     }
 
     @AfterAll static void close() {
@@ -104,6 +107,21 @@ class EProvisioningContractIT {
     @Test void runtimeHasOnlyApprovedAclAndCannotOwnOrAlter() throws Exception {
         try (Connection c = database.runtimeConnection()) {
             RuntimeDatabaseChecks.requireRuntimeRights(c, database.runtimeUsername());
+            try (PreparedStatement p = c.prepareStatement("""
+                    SELECT oid = '"USR_IDENTIPAT_IA"'::regnamespace,
+                           has_schema_privilege(current_user, ?::text, 'USAGE'),
+                           has_schema_privilege(current_user, ?::text, 'CREATE')
+                    FROM pg_namespace WHERE nspname = ?
+                    """)) {
+                for (int i = 1; i <= 3; i++) p.setString(i, "USR_IDENTIPAT_IA");
+                try (ResultSet rows = p.executeQuery()) {
+                    assertThat(rows.next()).isTrue();
+                    assertThat(rows.getBoolean(1)).isTrue();
+                    assertThat(rows.getBoolean(2)).isTrue();
+                    assertThat(rows.getBoolean(3)).isFalse();
+                    assertThat(rows.next()).isFalse();
+                }
+            }
             for (var entry : PrivilegePlan.TABLE_RIGHTS.entrySet()) {
                 for (PrivilegePlan.Right right : PrivilegePlan.Right.values()) {
                     try (PreparedStatement p = c.prepareStatement("SELECT has_table_privilege(current_user, ?, ?)")) {
@@ -237,18 +255,16 @@ class EProvisioningContractIT {
     }
 
     @Test void runtimeCannotWriteInstitutionalRowsOrHistoryOrAcquireMigratorRole() throws Exception {
-        for (String sql : new String[]{
-                "UPDATE \"USR_IDENTIPAT_IA\".\"TT_RESULTADO_ANALISIS\" "
-                        + "SET \"JS_RESULTADO\"=\"JS_RESULTADO\" WHERE false",
-                "DELETE FROM \"USR_IDENTIPAT_IA\".\"TH_DOCUMENTO_LEGAL\" WHERE false",
-                "UPDATE public.flyway_schema_history SET checksum=checksum WHERE false",
-                "SET ROLE d5_migrator",
-                "GRANT SELECT ON \"USR_IDENTIPAT_IA\".\"TM_USUARIO\" TO PUBLIC"}) {
-            assertThatThrownBy(() -> {
-                try (Connection c = database.runtimeConnection(); Statement s = c.createStatement()) {
-                    s.execute(sql);
-                }
-            }).as(sql).isInstanceOf(SQLException.class);
+        for (AclProbe probe : AclProbe.values()) {
+            probe.log("start expected=" + (probe == AclProbe.PUBLIC_GRANT
+                    ? "42501-or-01007-with-unchanged-acl" : "42501"));
+            try (Connection c = database.runtimeConnection()) {
+                DbIdentity.read(c).require(database.target(), database.runtimeUsername(), database.receipt().oid());
+                verifyAclProbe(c, probe);
+            } catch (SQLException failure) {
+                probe.log("infrastructure-error sqlstate=" + safeSqlState(failure.getSQLState()));
+                throw failure;
+            }
         }
         try (Connection c = database.runtimeConnection()) {
             for (String sequence : SchemaContract.SEQUENCES) {
@@ -265,6 +281,94 @@ class EProvisioningContractIT {
                 }
             }
         }
+    }
+
+    enum AclProbe {
+        RESULT_UPDATE("UPDATE", "TT_RESULTADO_ANALISIS.JS_RESULTADO",
+                "UPDATE \"USR_IDENTIPAT_IA\".\"TT_RESULTADO_ANALISIS\" SET \"JS_RESULTADO\"=NULL WHERE false"),
+        LEGAL_HISTORY_DELETE("DELETE", "TH_DOCUMENTO_LEGAL",
+                "DELETE FROM \"USR_IDENTIPAT_IA\".\"TH_DOCUMENTO_LEGAL\" WHERE false"),
+        FLYWAY_HISTORY_UPDATE("UPDATE", "public.flyway_schema_history.checksum",
+                "UPDATE public.flyway_schema_history SET checksum=NULL WHERE false"),
+        MIGRATOR_ROLE("SET_LOCAL_ROLE", "d5_migrator", "SET LOCAL ROLE d5_migrator"),
+        PUBLIC_GRANT("GRANT_SELECT_TO_PUBLIC", "TM_USUARIO",
+                "GRANT SELECT ON \"USR_IDENTIPAT_IA\".\"TM_USUARIO\" TO PUBLIC");
+
+        final String operation;
+        final String object;
+        final String sql;
+
+        AclProbe(String operation, String object, String sql) {
+            this.operation = operation;
+            this.object = object;
+            this.sql = sql;
+        }
+
+        void log(String status) {
+            System.err.println("E_ACL_PROBE: case=" + name() + " operation=" + operation + " object=" + object + " " + status);
+        }
+    }
+
+    static void verifyAclProbe(Connection c, AclProbe probe) throws SQLException {
+        boolean grant = probe == AclProbe.PUBLIC_GRANT;
+        boolean denied;
+        boolean additionalWarning = false;
+        boolean unchangedAcl = true;
+        String sqlState;
+        c.setAutoCommit(false);
+        try {
+            if (grant) assertThat(readGrantProbeAcl(c, probe, "before")).as(probe.name() + " ACL before").isTrue();
+            try (Statement s = c.createStatement()) {
+                SQLException rejection = null;
+                try {
+                    s.execute(probe.sql);
+                } catch (SQLException failure) {
+                    rejection = failure;
+                }
+                denied = rejection != null;
+                if (denied) {
+                    sqlState = safeSqlState(rejection.getSQLState());
+                    probe.log("result=error sqlstate=" + sqlState);
+                } else {
+                    var warning = s.getWarnings();
+                    sqlState = warning == null ? "none" : safeSqlState(warning.getSQLState());
+                    additionalWarning = warning != null && warning.getNextWarning() != null;
+                    probe.log("result=completed sqlstate=" + sqlState + " additionalWarning=" + additionalWarning);
+                }
+            }
+            if (grant && !denied) unchangedAcl = readGrantProbeAcl(c, probe, "before-rollback");
+        } finally {
+            c.rollback();
+            probe.log("rollback=completed");
+        }
+        if (grant) {
+            assertThat(readGrantProbeAcl(c, probe, "after-rollback")).as(probe.name() + " ACL after-rollback").isTrue();
+            assertThat(unchangedAcl).as(probe.name() + " ACL before-rollback").isTrue();
+        }
+        assertThat(additionalWarning).as(probe.name() + " unexpected additional warning").isFalse();
+        assertThat(denied ? "42501".equals(sqlState) : grant && "01007".equals(sqlState))
+                .as(probe.name() + " permission denial or verified no-op grant").isTrue();
+    }
+
+    private static boolean readGrantProbeAcl(Connection c, AclProbe probe, String phase) throws SQLException {
+        try (Statement s = c.createStatement(); ResultSet rows = s.executeQuery("""
+                SELECT has_table_privilege(current_user, target, 'SELECT'),
+                       has_any_column_privilege(current_user, target, 'SELECT WITH GRANT OPTION'),
+                       has_any_column_privilege('public', target, 'SELECT')
+                FROM (SELECT '"USR_IDENTIPAT_IA"."TM_USUARIO"'::regclass::oid AS target) relation
+                """)) {
+            assertThat(rows.next()).as(probe.name() + " ACL row").isTrue();
+            boolean runtimeSelect = rows.getBoolean(1);
+            boolean grantOption = rows.getBoolean(2);
+            boolean publicSelect = rows.getBoolean(3);
+            probe.log("acl=" + phase + " runtimeSelect=" + runtimeSelect
+                    + " grantOption=" + grantOption + " publicSelect=" + publicSelect);
+            return runtimeSelect && !grantOption && !publicSelect;
+        }
+    }
+
+    private static String safeSqlState(String value) {
+        return value != null && value.matches("[0-9A-Z]{5}") ? value : "unknown";
     }
 
     @Test void gateRejectsWrongAuthorizationDestinationRoleAndHikariOverrides() {
@@ -441,22 +545,28 @@ class EProvisioningContractIT {
                         """)) {
                     p.setString(1, expected[0]); p.setString(2, expected[1]);
                     try (ResultSet rows = p.executeQuery()) {
-                        assertThat(rows.next()).as(expected[1]).isTrue();
-                        assertThat(rows.getString(1)).as(expected[1] + " type").isEqualTo(expected[2]);
-                        assertThat(rows.getString(2)).as(expected[1] + " local key").isEqualTo(expected[3]);
-                        assertThat(rows.getString(3)).as(expected[1] + " target table").isEqualTo(expected[4]);
-                        assertThat(rows.getString(4)).as(expected[1] + " target key").isEqualTo(expected[5]);
-                        assertThat(rows.getBoolean(8)).as(expected[1] + " deferrable").isFalse();
-                        assertThat(rows.getBoolean(9)).as(expected[1] + " deferred").isFalse();
-                        assertThat(rows.getBoolean(10)).as(expected[1] + " validated").isTrue();
+                        String name = expected[1];
+                        assertConstraintAttribute(name, "present", true, rows.next());
+                        assertConstraintAttribute(name, "type", expected[2], rows.getString(1));
+                        assertConstraintLocalKey(name, expected[2], expected[3], rows.getString(2));
+                        assertConstraintAttribute(name, "target-table", expected[4], rows.getString(3));
+                        assertConstraintAttribute(name, "target-key", expected[5], rows.getString(4));
+                        assertConstraintAttribute(name, "deferrable", false, rows.getBoolean(8));
+                        assertConstraintAttribute(name, "deferred", false, rows.getBoolean(9));
+                        assertConstraintAttribute(name, "validated", true, rows.getBoolean(10));
                         if ("f".equals(expected[2])) {
-                            assertThat(action(rows.getString(5))).isEqualTo(expected[6]);
-                            assertThat(action(rows.getString(6))).isEqualTo(expected[7]);
-                            assertThat(matchType(rows.getString(7))).isEqualTo(expected[8]);
+                            assertConstraintAttribute(name, "update-action", expected[6], action(rows.getString(5)));
+                            assertConstraintAttribute(name, "delete-action", expected[7], action(rows.getString(6)));
+                            assertConstraintAttribute(name, "match-type", expected[8], matchType(rows.getString(7)));
                         } else if ("c".equals(expected[2])) {
-                            assertExpressionWitnesses(expected[9], rows.getString(11), expected[1]);
+                            String definition = rows.getString(11);
+                            try {
+                                assertExpressionWitnesses(expected[9], definition, name);
+                            } catch (AssertionError mismatch) {
+                                throw constraintMismatch(name, "check-expression-witnesses", expected[9], definition);
+                            }
                         }
-                        assertThat(rows.next()).as(expected[1] + " unique row").isFalse();
+                        assertConstraintAttribute(name, "additional-row", false, rows.next());
                     }
                 }
             }
@@ -527,7 +637,7 @@ class EProvisioningContractIT {
                 String actual = constraintDefinition(c, "USR_IDENTIPAT_IA", f[0], f[1]);
                 String expected = constraintDefinition(c, tempSchema(c),
                         "D5_EXPECTED_" + f[0], f[1]);
-                assertThat(actual).as(f[1] + " canonical CHECK").isEqualTo(expected);
+                assertConstraintAttribute(f[1], "check-canonical-definition", expected, actual);
             }
 
             for (String line : signatureLines("v18-index-definitions.tsv")) {
@@ -646,6 +756,40 @@ class EProvisioningContractIT {
     private static String normalizedKey(String text) {
         return text.replace("\"", "").replace("(", "").replace(")", "")
                 .replaceAll("\\s+", "").toUpperCase(java.util.Locale.ROOT);
+    }
+
+    static void assertConstraintLocalKey(String name, String type, String expected, String observed) {
+        // For CHECK, a blank TSV key leaves conkey unspecified; the separately checked expression fixes its columns.
+        if (!"c".equals(type) || !expected.isEmpty()) {
+            assertConstraintAttribute(name, "local-key", expected, observed);
+        }
+    }
+
+    static void assertConstraintAttribute(String name, String attribute, Object expected, Object observed) {
+        if (!Objects.equals(expected, observed)) {
+            throw constraintMismatch(name, attribute, expected, observed);
+        }
+    }
+
+    private static AssertionError constraintMismatch(String name, String attribute, Object expected, Object observed) {
+        String diagnostic = "E_CONSTRAINT_MISMATCH: constraint=" + name + " attribute=" + attribute
+                + " expected=" + describeConstraintValue(attribute, expected)
+                + " observed=" + describeConstraintValue(attribute, observed);
+        // Write before JUnit signals fail-fast, since the supervisor may terminate Surefire before XML is written.
+        System.err.println(diagnostic);
+        return new AssertionError(diagnostic);
+    }
+
+    private static String describeConstraintValue(String attribute, Object value) {
+        if (value == null) return "<null>";
+        if (value instanceof Boolean) return value.toString();
+        String text = value.toString();
+        if (text.isEmpty()) return "<empty>";
+        if (!attribute.startsWith("check-") && text.length() <= 256
+                && text.matches("[cfpu]|[A-Z0-9_]+(?:[ ,][A-Z0-9_]+)*")) {
+            return text;
+        }
+        return "sha256:" + BootstrapManifest.sha(text.getBytes(StandardCharsets.UTF_8));
     }
 
     private static void assertExpressionWitnesses(String expected, String actual, String name) {
