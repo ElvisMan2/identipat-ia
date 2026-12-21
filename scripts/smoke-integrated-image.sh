@@ -67,9 +67,65 @@ transfer_tls_material() (
     chmod 0400 "$key"
 )
 
+prepare_app_trust() {
+  local custody=$1
+  mkdir -- "$custody/app-trust" &&
+    cp -- "$custody/public/"{open.json,ca.crt} "$custody/app-trust/" &&
+    chmod 0444 "$custody/app-trust/"{open.json,ca.crt} &&
+    chmod 0755 "$custody/app-trust"
+}
+
+check_runtime_inputs() {
+  local image=$1
+  shift
+  # The image's default USER and the launcher's exact mounts apply to this probe.
+  d run --rm --pull never --name "$network-runtime-check" --label "$label" \
+    --network none "$@" --entrypoint sh "$image" -ec '
+      if [ "$(id -u)" != 10001 ] || [ "$(id -g)" != 10001 ]; then
+        echo "Runtime image must use UID/GID 10001:10001." >&2
+        exit 1
+      fi
+      for path do
+        if ! { [ -f "$path" ] && [ -s "$path" ] && [ -r "$path" ] && : < "$path"; } 2>/dev/null; then
+          printf "Missing, empty or unreadable runtime input: %s\n" "$path" >&2
+          exit 1
+        fi
+      done
+    ' runtime-check /run/ci/open.json /run/ci/ca.crt /run/runtime/DB_PASSWORD \
+      /run/runtime/JWT_SECRET /run/runtime/ANALYSIS_IDEMPOTENCY_HMAC_SECRET /run/runtime/STANDARD_SESSION_PEPPER
+}
+
+redact_runtime_diagnostics() {
+  # Only fixed labels and explicitly allowed exception classes can leave this filter.
+  awk '
+    function emit(line) { if (!seen[line]++) print line }
+    {
+      frame = $0
+      sub(/^[[:space:]]*(Caused by: |Suppressed: )?/, "", frame)
+      if (match(frame, /^[[:alnum:]_.$]+[[:space:]]*:/)) {
+        type = substr(frame, RSTART, RLENGTH)
+        sub(/[[:space:]]*:$/, "", type)
+        if (type ~ /^(java[.]lang[.](IllegalStateException|IllegalArgumentException)|java[.]io[.](FileNotFoundException|IOException)|java[.]nio[.]file[.](AccessDeniedException|NoSuchFileException)|java[.]net[.](ConnectException|UnknownHostException|SocketTimeoutException)|java[.]security[.]cert[.]CertPathValidatorException|javax[.]net[.]ssl[.](SSLException|SSLHandshakeException|SSLPeerUnverifiedException)|org[.]postgresql[.]util[.]PSQLException|org[.]springframework[.]boot[.]context[.]config[.]ConfigDataResourceNotFoundException|org[.]springframework[.]boot[.]context[.]properties[.](ConfigurationPropertiesBindException|bind[.]BindException)|org[.]springframework[.]beans[.]factory[.](BeanCreationException|UnsatisfiedDependencyException)|org[.]hibernate[.](tool[.]schema[.]spi[.]SchemaManagementException|exception[.]JDBCConnectionException)|com[.]zaxxer[.]hikari[.]pool[.]HikariPool[$]PoolInitializationException)$/) {
+          emit("Runtime exception: " type)
+        }
+      }
+      if (index($0, "Operational startup denied")) emit("RuntimeGate refused startup.")
+      if (index($0, "Opening authorization digest mismatch")) emit("Opening authorization digest mismatch.")
+      if (index($0, "Runtime destination mismatch")) emit("Runtime destination mismatch.")
+      if (index($0, "Missing runtime gate input")) emit("Required RuntimeGate configuration is missing.")
+      if ($0 ~ /Permission denied|AccessDeniedException/) emit("A runtime resource could not be read.")
+      if ($0 ~ /PKIX|certificate_unknown|SSLHandshakeException|hostname.*(verified|verification)/) emit("TLS peer verification failed.")
+      if (index($0, "password authentication failed")) emit("PostgreSQL rejected runtime authentication.")
+      if (index($0, "Could not resolve placeholder")) emit("A required Spring configuration property is missing.")
+      if (index($0, "Schema-validation:")) emit("Hibernate schema validation failed.")
+    }
+    END { if (!length(seen)) print "No recognized exception in the last 200 runtime log lines." }
+  '
+}
+
 cleanup_scope() {
   local name owned rc=0
-  for name in "$app" "$network-cli" "$postgres" "$tls_job"; do
+  for name in "$app" "$network-runtime-check" "$network-cli" "$postgres" "$tls_job"; do
     owned=$(d container ls -aq --filter "name=^/$name$" --filter "label=$label") || { rc=1; continue; }
     if [[ -n $owned ]]; then
       [[ $owned =~ ^[0-9a-f]{12,64}$ ]] && d container rm -fv "$owned" >/dev/null || rc=1
@@ -134,7 +190,7 @@ fi
 
 # Never adopt names, even if an existing resource happens to carry a matching prefix.
 require_empty_name network -q --filter "name=^$network$"
-for name in "$postgres" "$app" "$tls_job" "$network-cli"; do
+for name in "$postgres" "$app" "$tls_job" "$network-cli" "$network-runtime-check"; do
   require_empty_name container -aq --filter "name=^/$name$"
 done
 work=$(mktemp -d "${RUNNER_TEMP:-/tmp}/identipat-ci-v18.XXXXXXXX")
@@ -145,6 +201,9 @@ cleanup() {
     echo "V18 smoke stopped at stage: $stage" >&2
     if [[ $(d container inspect --format '{{index .Config.Labels "identipat.ci.operation"}}' "$app" 2>/dev/null) == "$operation" ]]; then
       d container inspect --format 'App state={{.State.Status}} exit={{.State.ExitCode}}' "$app" >&2 || rc=1
+      if ! d container logs --tail 200 "$app" 2>&1 | redact_runtime_diagnostics >&2; then
+        echo 'Could not collect redacted runtime diagnostics.' >&2
+      fi
     fi
   fi
   cleanup_scope || rc=1
@@ -341,13 +400,14 @@ openssl rand -hex 32 | tr -d '\n' > "$work/runtime/JWT_SECRET"
 openssl rand -hex 32 | tr -d '\n' > "$work/runtime/ANALYSIS_IDEMPOTENCY_HMAC_SECRET"
 openssl rand -base64 32 | tr -d '\n' > "$work/runtime/STANDARD_SESSION_PEPPER"
 chmod 0444 "$work/runtime/"*
-# The application only receives the opening document, public CA and runtime credentials.
-mkdir "$work/app-trust"
-cp "$work/public/"{open.json,ca.crt} "$work/app-trust/"
-chmod 0755 "$work/app-trust"
-d run -d --pull never --name "$app" --label "$label" --network "$network" \
-  --mount "type=bind,source=$work/app-trust,target=/run/ci,readonly" \
-  --mount "type=bind,source=$work/runtime,target=/run/runtime,readonly" \
+# Share the same read-only mounts for the file probe and Spring Boot.
+prepare_app_trust "$work"
+runtime_mounts=(
+  --mount "type=bind,source=$work/app-trust,target=/run/ci,readonly"
+  --mount "type=bind,source=$work/runtime,target=/run/runtime,readonly"
+)
+check_runtime_inputs "$app_image" "${runtime_mounts[@]}"
+d run -d --pull never --name "$app" --label "$label" --network "$network" "${runtime_mounts[@]}" \
   -e SPRING_PROFILES_ACTIVE=prod -e SPRING_CONFIG_IMPORT=configtree:/run/runtime/ \
   -e "DB_URL=jdbc:postgresql://pg-ci:5432/$db?sslmode=verify-full&sslrootcert=/run/ci/ca.crt&targetServerType=primary" \
   -e DB_USER=ci_runtime -e IDENTIPAT_ENV=E_ISOLATED -e IDENTIPAT_OPEN_AUTH_PATH=/run/ci/open.json \

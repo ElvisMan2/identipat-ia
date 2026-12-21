@@ -109,4 +109,73 @@ reject cleanup_scope
     esac
   done
 )
-echo 'Pure smoke checks passed: authority, TCP identity, tampering, scoped cleanup, and TLS transfer.'
+(
+  umask 077
+  fixture=$(mktemp -d)
+  trap 'rm -f -- "$fixture/"{original-copy,public/open.json,public/ca.crt,app-trust/open.json,app-trust/ca.crt,runtime/DB_PASSWORD,runtime/JWT_SECRET,runtime/ANALYSIS_IDEMPOTENCY_HMAC_SECRET,runtime/STANDARD_SESSION_PEPPER}; rmdir -- "$fixture/"{public,app-trust,runtime} "$fixture"' EXIT
+  mkdir "$fixture/"{public,runtime}
+  printf 'synthetic\n' > "$fixture/public/open.json"
+  printf 'synthetic CA\n' > "$fixture/public/ca.crt"
+  chmod 0444 "$fixture/public/"{open.json,ca.crt}
+  cp -- "$fixture/public/open.json" "$fixture/original-copy"
+  prepare_app_trust "$fixture"
+  cmp -s "$fixture/public/open.json" "$fixture/app-trust/open.json"
+  cmp -s "$fixture/public/ca.crt" "$fixture/app-trust/ca.crt"
+  if [[ $(uname -s) == Linux ]]; then
+    [[ $(stat -c '%a' "$fixture/original-copy") == 400 ]]
+    [[ $(stat -c '%a' "$fixture/app-trust/open.json") == 444 ]]
+    [[ $(stat -c '%a' "$fixture/app-trust/ca.crt") == 444 ]]
+    [[ $(stat -c '%a' "$fixture") == 700 ]]
+    echo 'POSIX modes verified: original copy 0400; corrected trust inputs 0444; custody 0700.'
+  fi
+  for name in DB_PASSWORD JWT_SECRET ANALYSIS_IDEMPOTENCY_HMAC_SECRET STANDARD_SESSION_PEPPER; do
+    printf 'synthetic\n' > "$fixture/runtime/$name"
+  done
+  mock_uid=10001
+  d() {
+    [[ $1 == run && $* == *'--network none'* && $* != *'--user'* ]]
+    [[ $* == *'target=/run/ci,readonly'* && $* == *'target=/run/runtime,readonly'* ]]
+    while [[ $1 != --entrypoint ]]; do shift; done
+    [[ $2 == sh && $3 == fixture-image && $4 == -ec ]]
+    local script=$5 arg
+    shift 6
+    [[ $# == 6 ]]
+    local translated=()
+    for arg do
+      case "$arg" in
+        /run/ci/*) translated+=("$fixture/app-trust/${arg##*/}") ;;
+        /run/runtime/*) translated+=("$fixture/runtime/${arg##*/}") ;;
+        *) return 2 ;;
+      esac
+    done
+    bash -ec "id() { printf '%s\n' $mock_uid; }; $script" runtime-check "${translated[@]}"
+  }
+  mounts=(
+    --mount "type=bind,source=$fixture/app-trust,target=/run/ci,readonly"
+    --mount "type=bind,source=$fixture/runtime,target=/run/runtime,readonly"
+  )
+  [[ -z $(check_runtime_inputs fixture-image "${mounts[@]}") ]]
+  mock_uid=0
+  reject check_runtime_inputs fixture-image "${mounts[@]}" 2>/dev/null
+  mock_uid=10001
+  : > "$fixture/runtime/JWT_SECRET"
+  if diagnostic=$(check_runtime_inputs fixture-image "${mounts[@]}" 2>&1); then
+    echo 'An empty runtime input should fail the probe.' >&2
+    exit 1
+  fi
+  [[ $diagnostic == 'Missing, empty or unreadable runtime input: '*'/JWT_SECRET' ]]
+)
+
+diagnostic=$(redact_runtime_diagnostics <<'EOF'
+java.lang.IllegalStateException: Operational startup denied
+Caused by: java.nio.file.AccessDeniedException: /run/ci/open.json password=fixture-secret
+Caused by: org.postgresql.util.PSQLException: password authentication failed for user fixture-user token=fixture-token
+Caused by: java.lang.IllegalArgumentException: Could not resolve placeholder 'fixture-secret'
+Unrelated line: -----BEGIN PRIVATE KEY-----
+EOF
+)
+[[ $diagnostic == *'Runtime exception: java.nio.file.AccessDeniedException'* ]]
+[[ $diagnostic == *'Runtime exception: org.postgresql.util.PSQLException'* ]]
+[[ $diagnostic == *'A required Spring configuration property is missing.'* ]]
+[[ $diagnostic != *'fixture-'* && $diagnostic != *'PRIVATE KEY'* && $diagnostic != *'/run/ci/'* ]]
+echo 'Pure smoke checks passed: authority, TCP identity, tampering, cleanup, TLS transfer, runtime inputs, and redacted diagnostics.'
