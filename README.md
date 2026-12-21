@@ -60,44 +60,16 @@ Consulta [el diseño de reporting](docs/design/reporting-design.md).
 
 El backend se construye con el Maven Wrapper incluido; no requiere una instalación global de Maven.
 
-## Backend DEV — inicio rápido
+## Backend DEV en Windows
 
-Desde la raíz del repositorio, crea una vez la configuración local, completa los valores privados
-necesarios —en especial `OPENAI_API_KEY`— y usa el launcher:
+Con PostgreSQL V18 ya aprovisionado y abierto para DEV, completa las variables funcionales de `.env` a partir de `.env.example` y prepara los archivos privados según el [runbook local](docs/operations/F2-BD-01F-provisioning.md#desarrollo-local-windows-con-v18-persistente).
 
 ```powershell
-Copy-Item .env.example .env
-# Edita .env y completa los valores locales/secretos necesarios.
 .\scripts\run-backend-dev-ps51.ps1
+.\scripts\run-dev-hot-reload-ps51.ps1
 ```
 
-El script carga `.env` únicamente en el entorno de su proceso, fuerza
-`SPRING_PROFILES_ACTIVE=dev`, compila el frontend, levanta PostgreSQL y `preprocessing-service` con
-Docker Compose, espera el health general y el readiness del modelo de audio, y ejecuta Spring Boot localmente mediante el
-Maven Wrapper. No levanta pgAdmin. Puede invocarse desde otra ubicación porque resuelve el
-repositorio mediante su propia ruta.
-
-Para editar Angular con hot reload sin compilar ni copiar el frontend al backend, usa
-`.\scripts\run-dev-hot-reload-ps51.ps1`. El script levanta los mismos servicios, inicia Spring Boot
-en segundo plano y ejecuta `npm start` desde `frontend/`; Angular queda disponible por defecto en
-`http://localhost:4200` y usa el proxy local hacia la API.
-
-Spring Boot no carga `.env` automáticamente. Docker Compose sí usa el `.env` local de la raíz y el
-launcher lo carga además para Spring Boot. `application-dev.yml` aporta defaults DEV no sensibles;
-`.env` es la configuración local completa y puede contener secretos. `.env.example` es la plantilla
-versionada sin secretos reales y `.env` nunca debe versionarse.
-
-Para el arranque manual en Linux/macOS, exporta las variables requeridas y activa el perfil:
-
-```bash
-export SPRING_PROFILES_ACTIVE=dev
-cd backend
-./mvnw spring-boot:run
-```
-
-Ejecuta el frontend por separado desde `frontend/` con `npm start`.
-
-La API se publica desde la raíz en `http://localhost:8082`; el frontend de desarrollo utiliza su proxy local para las rutas de API.
+Ejecuta un modo por vez. El primero compila Angular para servirlo desde Java en `http://localhost:8082`. El segundo inicia Angular en `http://localhost:4200` y usa el proxy de API hacia Java. Ambos piden la contraseña runtime de forma enmascarada y conectan a V18 por TLS en `127.0.0.1:55434`. El PostgreSQL anterior conserva su conexión y volumen fuera de estos launchers.
 
 ## Servicio de preprocesamiento
 

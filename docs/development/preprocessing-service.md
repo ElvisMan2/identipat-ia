@@ -18,16 +18,7 @@ El arranque normal del stack DEV se realiza desde la raíz con:
 .\scripts\run-backend-dev-ps51.ps1
 ```
 
-El launcher valida y carga `.env`, comprueba Docker, compila el frontend, levanta PostgreSQL y este
-servicio mediante `docker compose up -d --build db preprocessing`, espera el health general y luego
-hasta `PREPROCESSING_AUDIO_READY_TIMEOUT_SECONDS` (300 por defecto) a que `GET /v1/audio/health`
-confirme el modelo listo, y recién entonces
-inicia Spring Boot localmente. No levanta pgAdmin. Java conserva
-`PREPROCESSING_SERVICE_BASE_URL=http://localhost:8090` porque se ejecuta fuera de Docker.
-
-Si Python o el modelo no quedan listos, el launcher muestra el estado Compose y logs saneados,
-aborta antes de Spring Boot y devuelve un código distinto de cero. No finaliza procesos que ocupen
-el puerto 8090; un conflicto de publicación se reporta para que se resuelva explícitamente.
+El launcher comprueba la instancia PostgreSQL DEV ya aprovisionada y reutiliza Python cuando responde a `GET /health`. Si falta el servicio en el puerto 8090 y el puerto está libre, solicita únicamente `docker compose up -d --build --no-deps preprocessing`. Espera la salud general y luego el readiness del modelo en `GET /v1/audio/health` hasta `PREPROCESSING_AUDIO_READY_TIMEOUT_SECONDS` (300 segundos por defecto). Una falla de salud detiene el arranque de Spring Boot. La URL local de Java se configura con `PREPROCESSING_SERVICE_BASE_URL`.
 
 Para desarrollar o depurar Python directamente sin Compose se requiere Python 3.12. Esta modalidad
 manual es opcional y no es necesaria para ejecutar el stack normal con el launcher:

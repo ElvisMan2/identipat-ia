@@ -89,11 +89,13 @@ if (-not (Test-Path -Path $MAVEN_M2_PATH)) {
 }
 
 $MAVEN_WRAPPER_DISTS = $null
-$mavenM2PathItem = Get-Item $MAVEN_M2_PATH
-if ($null -eq $mavenM2PathItem.Target) {
+$mavenM2PathItem = Get-Item -LiteralPath $MAVEN_M2_PATH
+# Windows PowerShell can report an empty Target array for an ordinary directory.
+$mavenM2PathTarget = $mavenM2PathItem.Target | Select-Object -First 1
+if (-not $mavenM2PathTarget) {
     $MAVEN_WRAPPER_DISTS = "$MAVEN_M2_PATH/wrapper/dists"
 } else {
-  $MAVEN_WRAPPER_DISTS = $mavenM2PathItem.Target[0] + "/wrapper/dists"
+  $MAVEN_WRAPPER_DISTS = $mavenM2PathTarget + "/wrapper/dists"
 }
 
 $MAVEN_HOME_PARENT = "$MAVEN_WRAPPER_DISTS/$distributionUrlNameMain"

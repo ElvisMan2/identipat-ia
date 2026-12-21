@@ -9,36 +9,22 @@ El backend requiere JDK 21 y usa los perfiles explícitos `dev`, `test` y `prod`
 - `application-test.yml`: configuración determinista de pruebas, secreto JWT exclusivo de test, URL dummy del servicio de preprocesamiento, políticas Flyway/JPA y OpenAPI/Swagger habilitados; el datasource lo aporta Testcontainers.
 - `application-prod.yml`: conexión y secretos obligatorios desde el entorno, CORS explícito, URL obligatoria del servicio de preprocesamiento, `ddl-auto=validate` y OpenAPI/Swagger deshabilitados por defecto.
 
-## Backend DEV — inicio rápido
+## Backend DEV en Windows
 
-Desde la raíz del repositorio:
+Para una máquina nueva, ejecuta primero `.\scripts\setup-dev-v18-ps51.ps1 -Plan` desde la raíz y luego el setup interactivo si el destino está libre. Los prerrequisitos, la custodia de claves y el smoke de alta están en el [runbook de primera instalación](../operations/F2-BD-01F-provisioning.md#primera-instalación-en-una-máquina-nueva).
+
+Prepara la distribución del Wrapper y el repositorio de dependencias antes del setup offline. `MAVEN_USER_HOME` permite cambiar dónde se instala la distribución. Si necesitas mover también las dependencias y plugins, configura `<localRepository>` en tu `settings.xml`. El runbook incluye los comandos para preparar y comprobar las dos cachés.
+
+Desde la raíz, ejecuta uno de estos comandos con la [instancia V18 y los insumos privados preparados](../operations/F2-BD-01F-provisioning.md#desarrollo-local-windows-con-v18-persistente).
 
 ```powershell
-Copy-Item .env.example .env
-# Elige openai o gemini y completa únicamente la credencial del provider activo.
 .\scripts\run-backend-dev-ps51.ps1
+.\scripts\run-dev-hot-reload-ps51.ps1
 ```
 
-El launcher carga `.env` solo en el entorno del proceso, fuerza siempre
-`SPRING_PROFILES_ACTIVE=dev`, comprueba la credencial cuando la IA está habilitada, asegura el
-servicio PostgreSQL `db` mediante Docker Compose y ejecuta el Maven Wrapper desde `backend/`. No
-inicia pgAdmin ni imprime secretos.
+El primero compila Angular e integra sus estáticos. El segundo usa el servidor de desarrollo de Angular y su proxy a Java. Ambos empaquetan el mismo backend y ejecutan el JAR Spring Boot con `dev` y `E_ISOLATED`, escuchando en loopback en 8082. Angular hot reload escucha en 4200.
 
-Para desarrollo con hot reload del frontend, usa
-`.\scripts\run-dev-hot-reload-ps51.ps1`. Este launcher no compila ni copia los estáticos de Angular:
-levanta los servicios y Spring Boot en segundo plano, y ejecuta `npm start` desde `frontend/` en el
-puerto 4200 por defecto.
-
-Spring Boot y Maven no leen `.env` por sí mismos. Docker Compose sí usa el `.env` local de la raíz;
-el script carga ese mismo archivo para que Spring Boot reciba la configuración. Los defaults DEV no
-sensibles viven en `application-dev.yml`; `.env` es la configuración local completa del
-desarrollador y contiene también secretos; `.env.example` es su plantilla versionada sin secretos
-reales. `.env` está ignorado y nunca debe versionarse.
-
-El parser del launcher admite líneas `NOMBRE=valor`, divide solo por el primer `=`, acepta valores
-sin comillas o completamente encerrados en comillas simples/dobles, e ignora líneas vacías y
-comentarios completos. No interpreta `export`, comentarios inline, interpolación, expansión de
-variables ni sustitución de comandos.
+El launcher usa una lista de variables funcionales de los consumidores reales. En esa lista, `.env` prevalece sobre el entorno heredado, incluidos valores vacíos. El parser admite `NOMBRE=valor`, conserva los signos de igualdad posteriores y retira un par exterior de comillas simples o dobles. Omite líneas vacías y comentarios completos. El destino, RuntimeGate, Flyway, SQL init, Hibernate y el flag de imagen se fijan en el proceso Java. La contraseña runtime se solicita en cada arranque. Maven, npm y Compose usan procesos separados. Compose recibe solo configuración de preprocesamiento y los parámetros necesarios para iniciar ese servicio.
 
 ## Activación manual
 
