@@ -43,6 +43,30 @@ require_empty_name() {
   existing=$(d "$1" ls "${@:2}") && [[ -z $existing ]]
 }
 
+transfer_tls_material() (
+  local helper=$1 custody=$2 cert_public key_public
+  local cert="$custody/public/ca.crt" key="$custody/pg-tls/server.key"
+  umask 077
+  set -o noclobber
+  # Read from the running mount namespace and send PEM only to files in private custody.
+  if ! d exec "$helper" cat /keys/server.crt > "$cert" 2>/dev/null ||
+     ! d exec "$helper" cat /keys/server.key > "$key" 2>/dev/null ||
+     [[ ! -s $cert || ! -s $key ]]; then
+    echo 'TLS material transfer failed or returned an empty file.' >&2
+    return 1
+  fi
+  if ! cert_public=$(openssl x509 -in "$cert" -noout -pubkey 2>/dev/null) ||
+     ! key_public=$(openssl pkey -in "$key" -passin pass: -pubout 2>/dev/null) ||
+     [[ -z $cert_public || $cert_public != "$key_public" ]]; then
+    echo 'Transferred TLS certificate and private key do not match.' >&2
+    return 1
+  fi
+  cp -- "$cert" "$custody/public/.postgresql/root.crt" &&
+    cp -- "$cert" "$custody/pg-tls/server.crt" &&
+    chmod 0444 "$cert" "$custody/public/.postgresql/root.crt" "$custody/pg-tls/server.crt" &&
+    chmod 0400 "$key"
+)
+
 cleanup_scope() {
   local name owned rc=0
   for name in "$app" "$network-cli" "$postgres" "$tls_job"; do
@@ -137,18 +161,14 @@ stage=tls
 mkdir "$work"/{public,approved,pg-tls,runtime}
 mkdir "$work/public/.postgresql"
 chmod 0755 "$work"/{public,public/.postgresql,runtime}
-# The key lives only in the labelled helper's tmpfs until copied into the PG container.
+# Generate in the helper's tmpfs and transfer through private custody to PostgreSQL.
 d run -d --pull never --network none --name "$tls_job" --label "$label" \
   --tmpfs /keys:mode=0700 --tmpfs /var/lib/postgresql/data --entrypoint sleep "$pg_image" 120 >/dev/null
 d exec "$tls_job" openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 1 \
   -subj "/CN=$pg_host" -addext "subjectAltName=DNS:$pg_host" \
   -keyout /keys/server.key -out /keys/server.crt >/dev/null 2>&1
 d exec "$tls_job" openssl x509 -in /keys/server.crt -noout -checkend 600 -checkhost "$pg_host" >/dev/null
-d cp "$tls_job:/keys/server.crt" "$work/public/ca.crt"
-cp "$work/public/ca.crt" "$work/public/.postgresql/root.crt"
-d cp "$tls_job:/keys/server.crt" "$work/pg-tls/server.crt"
-d cp "$tls_job:/keys/server.key" "$work/pg-tls/server.key"
-chmod 0444 "$work/public/"{ca.crt,.postgresql/root.crt}
+transfer_tls_material "$tls_job" "$work"
 d rm -fv "$tls_job" >/dev/null
 
 stage=postgres
@@ -158,8 +178,7 @@ owner_password=$(openssl rand -hex 24)
 runtime_password=$(openssl rand -hex 24)
 admin_password=$(openssl rand -hex 24)
 printf '%s' "$control_password" > "$work/pg-tls/control"
-chmod 0444 "$work/pg-tls/"{server.crt,control}
-chmod 0400 "$work/pg-tls/server.key"
+chmod 0444 "$work/pg-tls/control"
 chmod 0755 "$work/pg-tls"
 # Copy the key as root inside the container and let PostgreSQL read only its own copy.
 d run -d --pull never --name "$postgres" --label "$label" --network "$network" --network-alias "$pg_host" \
