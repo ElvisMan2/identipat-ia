@@ -123,6 +123,81 @@ redact_runtime_diagnostics() {
   '
 }
 
+wait_for_app_http() {
+  local attempts=$1 status attempt
+  for ((attempt = 1; attempt <= attempts; attempt++)); do
+    if status=$(http --output /dev/null --write-out '%{http_code}' "$base/legal-document" 2>/dev/null) &&
+        [[ $status =~ ^[2-5][0-9]{2}$ ]]; then
+      return 0
+    fi
+    if [[ $(d container inspect --format '{{.State.Running}}' "$app" 2>/dev/null) != true ]]; then
+      stage=spring-boot-start
+      echo 'Spring Boot container stopped or could not be inspected before HTTP responded.' >&2
+      return 1
+    fi
+    if (( attempt < attempts )); then sleep 1; fi
+  done
+  echo 'HTTP readiness timed out while the Spring Boot container was running.' >&2
+  return 1
+}
+
+expect_http_status() {
+  local route=$1 expected=$2 status
+  shift 2
+  if ! status=$(http --write-out '%{http_code}' "$@" "$base$route" 2>/dev/null) ||
+      [[ ! $status =~ ^[2-5][0-9]{2}$ ]]; then
+    echo 'HTTP probe did not return a valid status.' >&2
+    return 1
+  fi
+  if [[ $status != "$expected" ]]; then
+    printf 'Unexpected HTTP status: expected %s, got %s.\n' "$expected" "$status" >&2
+    return 1
+  fi
+}
+
+check_legal_json() {
+  jq -e --slurp --slurpfile manifest "$2" '
+    length == 1 and (.[0] | type == "object" and
+      .documentId == $manifest[0].legal.id and .title == $manifest[0].legal.title and
+      .contentHtml == $manifest[0].legal.html and .contentHash == $manifest[0].legal.sha256 and
+      (.updatedAt | type == "string" and length > 0))
+  ' "$1" >/dev/null 2>&1
+}
+
+check_api_404_json() {
+  jq -es 'length == 1 and (.[0] | type == "object" and .status == 404)' "$1" >/dev/null 2>&1
+}
+
+check_runtime_pool_tls() {
+  local summary total encrypted cleartext missing
+  # Only the isolated harness control role can observe SSL for another role.
+  if ! summary=$(pg ci_control "$control_password" "$db" "
+      select count(*), count(*) filter (where s.ssl is true),
+             count(*) filter (where s.ssl is false), count(*) filter (where s.ssl is null)
+      from pg_catalog.pg_stat_activity a
+      left join pg_catalog.pg_stat_ssl s using (pid)
+      where a.usename = 'ci_runtime' and a.datname = current_database()" 2>/dev/null); then
+    echo 'Could not query JDBC pool TLS using the synthetic CI observer.' >&2
+    return 1
+  fi
+  if [[ ! $summary =~ ^(0|[1-9][0-9]*)\|(0|[1-9][0-9]*)\|(0|[1-9][0-9]*)\|(0|[1-9][0-9]*)$ ]]; then
+    echo 'Invalid JDBC pool TLS observation.' >&2
+    return 1
+  fi
+  total=${BASH_REMATCH[1]} encrypted=${BASH_REMATCH[2]}
+  cleartext=${BASH_REMATCH[3]} missing=${BASH_REMATCH[4]}
+  if [[ $total == 0 ]]; then
+    echo 'No runtime connection was visible in the JDBC pool.' >&2
+    return 1
+  fi
+  if [[ $encrypted != "$total" || $cleartext != 0 || $missing != 0 ]]; then
+    printf 'JDBC pool TLS failed: total=%s encrypted=%s cleartext=%s unknown=%s.\n' \
+      "$total" "$encrypted" "$cleartext" "$missing" >&2
+    return 1
+  fi
+  printf 'JDBC pool TLS verified for %s runtime connection(s).\n' "$total"
+}
+
 cleanup_scope() {
   local name owned rc=0
   for name in "$app" "$network-runtime-check" "$network-cli" "$postgres" "$tls_job"; do
@@ -394,7 +469,8 @@ IDENTIPAT_APPROVED_TARGET_SHA256=$target_sha IDENTIPAT_MIGRATOR_PASSWORD=$owner_
   cli open /run/ci/target.json /run/receipt/receipt.json /run/ci/open.json /run/ci/manifest.json
 [[ $(pg ci_runtime "$runtime_password" "$db" "select session_user || '|' || ssl::text || '|' || has_database_privilege(current_user,current_database(),'TEMP')::text || '|' || has_database_privilege(current_user,current_database(),'CREATE')::text || '|' || has_schema_privilege(current_user,'USR_IDENTIPAT_IA','CREATE')::text from pg_stat_ssl where pid=pg_backend_pid()") == 'ci_runtime|true|false|false|false' ]]
 
-stage=runtime
+stage=runtime-inputs
+echo 'Checking runtime inputs and their readability as the application user.'
 printf '%s' "$runtime_password" > "$work/runtime/DB_PASSWORD"
 openssl rand -hex 32 | tr -d '\n' > "$work/runtime/JWT_SECRET"
 openssl rand -hex 32 | tr -d '\n' > "$work/runtime/ANALYSIS_IDEMPOTENCY_HMAC_SECRET"
@@ -407,6 +483,8 @@ runtime_mounts=(
   --mount "type=bind,source=$work/runtime,target=/run/runtime,readonly"
 )
 check_runtime_inputs "$app_image" "${runtime_mounts[@]}"
+stage=spring-boot-start
+echo 'Starting the Spring Boot container with the prod profile.'
 d run -d --pull never --name "$app" --label "$label" --network "$network" "${runtime_mounts[@]}" \
   -e SPRING_PROFILES_ACTIVE=prod -e SPRING_CONFIG_IMPORT=configtree:/run/runtime/ \
   -e "DB_URL=jdbc:postgresql://pg-ci:5432/$db?sslmode=verify-full&sslrootcert=/run/ci/ca.crt&targetServerType=primary" \
@@ -416,31 +494,64 @@ d run -d --pull never --name "$app" --label "$label" --network "$network" "${run
   -e PREPROCESSING_SERVICE_BASE_URL=http://127.0.0.1:8090 -e CORS_ALLOWED_ORIGINS=http://127.0.0.1 "$app_image" >/dev/null
 http() { d exec "$app" curl --max-time 5 --silent --show-error "$@"; }
 base=http://127.0.0.1:8082
-for _ in {1..60}; do
-  if http --fail "$base/legal-document" > "$work/legal.json" 2>/dev/null; then break; fi
-  [[ $(d inspect --format '{{.State.Running}}' "$app") == true ]]
-  sleep 1
-done
-http --fail "$base/legal-document" > "$work/legal.json"
-jq -e 'type=="object" and length>0' "$work/legal.json" >/dev/null
-[[ $(db_value "select case when count(*)>0 and bool_and(s.ssl) then 'ok' else 'bad' end from pg_stat_activity a join pg_stat_ssl s using(pid) where a.usename='ci_runtime' and a.datname=current_database()") == ok ]]
+response=/tmp/ci-smoke-response
+headers=/tmp/ci-smoke-headers
 
-stage=http
-http --fail --dump-header - "$base/" > "$work/index"
-grep -Eiq '^Content-Type: text/html' "$work/index"
+stage=http-readiness
+echo 'Waiting for Spring Boot to respond over HTTP.'
+wait_for_app_http 60
+
+stage=legal-document
+echo 'Checking the public legal-document response status.'
+expect_http_status /legal-document 200 --output "$response" --dump-header "$headers"
+
+stage=legal-json
+echo 'Validating the legal JSON against the approved synthetic manifest.'
+d exec "$app" grep -Eiq '^Content-Type: application/json([[:space:];]|$)' "$headers"
+d exec "$app" cat "$response" > "$work/legal.json"
+check_legal_json "$work/legal.json" "$work/public/manifest.json"
+
+stage=jdbc-pool-tls
+echo 'Checking TLS on runtime JDBC connections.'
+check_runtime_pool_tls
+
+stage=spa-root
+echo 'Checking the Angular index at the root route.'
+expect_http_status / 200 --output "$response" --dump-header "$headers"
+d exec "$app" grep -Eiq '^Content-Type: text/html([[:space:];]|$)' "$headers"
+d exec "$app" cat "$response" > "$work/index"
 grep -Fq '<base href="/">' "$work/index"
+
+stage=spa-asset
+echo 'Checking a generated Angular asset and its media type.'
 asset=$(grep -Eo '(src|href)="[^"]+\.(js|css)"' "$work/index" | sed -n '1p' | cut -d '"' -f 2)
 [[ $asset =~ ^[A-Za-z0-9._/-]+\.(js|css)$ && $asset != *..* && $asset != //* ]]
-http --fail --head "$base/${asset#/}" | grep -Eiq '^Content-Type: (text/javascript|application/javascript|text/css)'
-http --fail "$base/terminos-y-privacidad" > "$work/spa"
-grep -Fq '<base href="/">' "$work/spa"
-http --output /tmp/ci-api-response --write-out '%{http_code}' "$base/analyses/not-an-endpoint/extra" | grep -qx 404
-if d exec "$app" grep -Eiq '<!doctype html>|<app-root' /tmp/ci-api-response; then
-  echo 'API 404 incorrectly returned the SPA.' >&2
-  exit 1
-else
-  [[ $? == 1 ]]
-fi
-http --output /dev/null --write-out '%{http_code}' "$base/admin/not-an-endpoint" | grep -qx 401
+case "$asset" in
+  *.js) asset_type='(text/javascript|application/javascript)' ;;
+  *.css) asset_type='text/css' ;;
+esac
+expect_http_status "/${asset#/}" 200 --output /dev/null --dump-header "$headers"
+d exec "$app" grep -Eiq "^Content-Type: $asset_type([[:space:];]|$)" "$headers"
+
+stage=spa-client-route
+echo 'Checking direct navigation to the Angular legal route.'
+expect_http_status /terminos-y-privacidad 200 --output "$response" --dump-header "$headers"
+d exec "$app" grep -Eiq '^Content-Type: text/html([[:space:];]|$)' "$headers"
+d exec "$app" cat "$response" > "$work/spa"
+cmp -s "$work/index" "$work/spa"
+
+stage=api-404
+echo 'Checking a JSON 404 on an unknown API route.'
+expect_http_status /analyses/not-an-endpoint/extra 404 --output "$response" --dump-header "$headers"
+d exec "$app" grep -Eiq '^Content-Type: application/json([[:space:];]|$)' "$headers"
+d exec "$app" cat "$response" > "$work/api-404.json"
+check_api_404_json "$work/api-404.json"
+
+stage=admin-protected
+echo 'Checking that an anonymous request to an ADMIN route receives 401.'
+expect_http_status /admin/not-an-endpoint 401 --output /dev/null
+
+stage=runtime-toolchain
+echo 'Checking that build tools are absent from the integrated image.'
 d exec "$app" sh -ec '! command -v node && ! command -v npm && ! command -v mvn && ! command -v python && ! command -v python3 && ! test -e /workspace/backend/mvnw'
 echo 'V18 integrated image smoke passed: D.4, RuntimeGate, JDBC TLS, SPA and protected routes.'

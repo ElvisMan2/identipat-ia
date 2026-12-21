@@ -47,6 +47,90 @@ d() { return 1; }
 reject require_empty_name network -q --filter 'name=collision'
 reject cleanup_scope
 
+(
+  control_password=fixture-only db=fixture-db
+  pg() {
+    [[ $1 == ci_control && $2 == "$control_password" && $3 == "$db" ]] || return 2
+    [[ $4 == *'from pg_catalog.pg_stat_activity a'* &&
+       $4 == *'left join pg_catalog.pg_stat_ssl s using (pid)'* &&
+       $4 == *"a.usename = 'ci_runtime' and a.datname = current_database()"* &&
+       $4 == *'where s.ssl is true'* && $4 == *'where s.ssl is false'* &&
+       $4 == *'where s.ssl is null'* ]] || return 2
+    printf '%s\n' "$observation"
+  }
+  observation='1|1|0|0'
+  check_runtime_pool_tls >/dev/null
+  observation='3|3|0|0'
+  [[ $(check_runtime_pool_tls) == 'JDBC pool TLS verified for 3 runtime connection(s).' ]]
+  observation='0|0|0|0'
+  reject check_runtime_pool_tls 2> "$operations"
+  grep -Fq 'No runtime connection' "$operations"
+  observation='2|1|1|0'
+  reject check_runtime_pool_tls 2> "$operations"
+  grep -Fq 'cleartext=1' "$operations"
+  observation='2|1|0|1'
+  reject check_runtime_pool_tls 2> "$operations"
+  grep -Fq 'unknown=1' "$operations"
+  observation='1|0|0|1'
+  reject check_runtime_pool_tls 2>/dev/null
+  for observation in '' '1|NULL|0|0' '1|0|0|0' $'1|1|0|0\n2|2|0|0'; do
+    reject check_runtime_pool_tls 2>/dev/null
+  done
+  pg() { echo 'synthetic private connection detail' >&2; return 1; }
+  reject check_runtime_pool_tls 2> "$operations"
+  grep -Fxq 'Could not query JDBC pool TLS using the synthetic CI observer.' "$operations"
+  reject grep -Fq 'synthetic private connection detail' "$operations"
+)
+
+(
+  base=http://127.0.0.1:8082
+  http() { [[ ${!#} == "$base$route" ]] || return 2; printf '%s' "$http_status"; }
+  d() { printf '%s\n' "$running"; }
+  route=/legal-document http_status=404 stage=http-readiness
+  wait_for_app_http 1
+  reject expect_http_status "$route" 200 --output /dev/null 2> "$operations"
+  grep -Fxq 'Unexpected HTTP status: expected 200, got 404.' "$operations"
+  http_status=200
+  expect_http_status "$route" 200 --output /dev/null
+  route=/analyses/not-an-endpoint/extra http_status=404
+  expect_http_status "$route" 404 --output /dev/null
+  route=/admin/not-an-endpoint http_status=401
+  expect_http_status "$route" 401 --output /dev/null
+
+  route=/legal-document http_status=000 running=true
+  reject wait_for_app_http 1 2> "$operations"
+  [[ $stage == http-readiness ]]
+  grep -Fq 'HTTP readiness timed out' "$operations"
+  running=false
+  reject wait_for_app_http 1 2> "$operations"
+  [[ $stage == spring-boot-start ]]
+  grep -Fq 'Spring Boot container stopped' "$operations"
+  http_status='synthetic private response detail'
+  reject expect_http_status "$route" 200 2> "$operations"
+  grep -Fxq 'HTTP probe did not return a valid status.' "$operations"
+  reject grep -Fq 'synthetic private response detail' "$operations"
+)
+
+if command -v jq >/dev/null; then
+  printf '%s\n' '{"legal":{"id":"00000000-0000-4000-8000-000000000001","title":"Fixture","html":"<p>Fixture</p>","sha256":"fixture-digest"}}' > "$document"
+  legal_response='{"documentId":"00000000-0000-4000-8000-000000000001","title":"Fixture","contentHtml":"<p>Fixture</p>","contentHash":"fixture-digest","updatedAt":"2026-01-01T00:00:00Z"}'
+  printf '%s\n' "$legal_response" > "$operations"
+  check_legal_json "$operations" "$document"
+  for bad_response in '{}' '<html>Fixture</html>' "${legal_response/fixture-digest/wrong}" \
+    "${legal_response/\"2026-01-01T00:00:00Z\"/null}" "$legal_response $legal_response"; do
+    printf '%s\n' "$bad_response" > "$operations"
+    reject check_legal_json "$operations" "$document"
+  done
+  printf '%s\n' '{"status":404,"message":"Fixture"}' > "$operations"
+  check_api_404_json "$operations"
+  for bad_response in '<app-root></app-root>' '{"status":500}' '{"status":"404"}'; do
+    printf '%s\n' "$bad_response" > "$operations"
+    reject check_api_404_json "$operations"
+  done
+else
+  echo 'Skipping JSON response fixtures because jq is unavailable.'
+fi
+
 # Use real OpenSSL PEM fixtures and a simulated Docker exec. No Docker resources are needed.
 (
   umask 077
@@ -178,4 +262,4 @@ EOF
 [[ $diagnostic == *'Runtime exception: org.postgresql.util.PSQLException'* ]]
 [[ $diagnostic == *'A required Spring configuration property is missing.'* ]]
 [[ $diagnostic != *'fixture-'* && $diagnostic != *'PRIVATE KEY'* && $diagnostic != *'/run/ci/'* ]]
-echo 'Pure smoke checks passed: authority, TCP identity, tampering, cleanup, TLS transfer, runtime inputs, and redacted diagnostics.'
+echo 'Pure smoke checks passed: authority, TCP identity, tampering, cleanup, TLS transfer, runtime inputs, JDBC TLS, HTTP and redacted diagnostics.'
