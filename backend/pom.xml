@@ -240,4 +240,48 @@
             </plugin>
         </plugins>
     </build>
+    <profiles>
+        <profile>
+            <id>ci-ordinary</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-surefire-plugin</artifactId>
+                        <configuration>
+                            <failIfNoTests>true</failIfNoTests>
+                            <includes>
+                                <include>**/Test*.java</include>
+                                <include>**/*Test.java</include>
+                                <include>**/*Tests.java</include>
+                                <include>**/*TestCase.java</include>
+                                <include>**/EMainGateNegativeIT.java</include>
+                            </includes>
+                            <!-- These classes require the external E harness. Historical migration
+                                 tests use their standalone Testcontainers path in ordinary CI. -->
+                            <excludes>
+                                <exclude>**/AnalysisAdmissionHttpIntegrationTest.java</exclude>
+                                <exclude>**/AnalysisAdmissionServiceIntegrationTest.java</exclude>
+                                <exclude>**/AnalysisIdempotencyServiceIntegrationTest.java</exclude>
+                                <exclude>**/AudioAnalysisIntegrationTest.java</exclude>
+                                <exclude>**/GuidanceIntegrationTest.java</exclude>
+                                <exclude>**/GuidanceViewIntegrationTest.java</exclude>
+                                <exclude>**/IdentipatIaApplicationTests.java</exclude>
+                                <exclude>**/ImageAnalysisDisabledIntegrationTest.java</exclude>
+                                <exclude>**/ImageAnalysisIntegrationTest.java</exclude>
+                                <exclude>**/OperationalAnalysisDatasetIntegrationTest.java</exclude>
+                                <exclude>**/OperationalAnalysisQueryIntegrationTest.java</exclude>
+                                <exclude>**/PdfAnalysisIntegrationTest.java</exclude>
+                                <exclude>**/PersistentConsentIntegrationTest.java</exclude>
+                                <exclude>**/ReportingIntegrationTest.java</exclude>
+                                <exclude>**/StandardSessionIntegrationTest.java</exclude>
+                                <exclude>**/TextAnalysisIntegrationTest.java</exclude>
+                                <exclude>**/UserListingIntegrationTest.java</exclude>
+                            </excludes>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 </project>

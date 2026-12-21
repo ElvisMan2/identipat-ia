@@ -22,8 +22,10 @@ Los siguientes scripts están disponibles en `develop` y **ya establecen** `$env
 
 | Script | Uso |
 |---|---|
-| `scripts/run-backend-dev-ps51.ps1` | Compila Angular, copia los estáticos y levanta backend + DB + preprocessing. |
-| `scripts/run-dev-hot-reload-ps51.ps1` | Levanta backend + DB + preprocessing y ejecuta el servidor Angular con *hot reload*. **Recomendado para trabajo visual.** |
+| `scripts/run-backend-dev-ps51.ps1` | Compila Angular, integra los estáticos y arranca Java contra la base DEV V18 ya aprovisionada. |
+| `scripts/run-dev-hot-reload-ps51.ps1` | Arranca Java contra la misma base DEV V18 y sirve Angular con *hot reload*. **Recomendado para trabajo visual.** |
+
+En una máquina nueva, prepara la base una vez mediante el [setup DEV V18](../operations/F2-BD-01F-provisioning.md#primera-instalación-en-una-máquina-nueva).
 
 Preparación:
 

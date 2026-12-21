@@ -20,8 +20,10 @@ Build local:
 
 ```bash
 docker build -t identipat-integrated:local .
-bash scripts/smoke-integrated-image.sh identipat-integrated:local
 ```
+
+El [smoke V18](../operations/F2-BD-01F-provisioning.md#smoke-v18-de-ci) comprueba este mismo artefacto
+con PostgreSQL sintético efímero y requiere una autorización específica.
 
 El controlador SPA sirve `index.html` solo para `/` y `/terminos-y-privacidad`, las dos rutas
 propiedad del frontend actual. No existe fallback global: rutas desconocidas de API no reciben

@@ -136,3 +136,29 @@ Si el contenedor está detenido y el operador comprueba que corresponde a la ins
 
 - Consulta un análisis previo y una descarga administrativa. Si el uso de IA está autorizado, basta un análisis breve de texto o imagen con datos sintéticos. Conserva como evidencia aportada las pruebas previas de texto, PDF, imagen y audio.
 - Antes y después de reiniciar solo el backend verifica OID, 18 entradas exitosas en `public.flyway_schema_history` y persistencia de las filas o del análisis previo elegido. Para el reinicio opcional de PostgreSQL, detén primero tus procesos de aplicación y, con autorización operativa local, usa `docker restart identipat_dev_v18_pg`. Verifica el mismo OID, volumen, CA e IP antes de volver a comprobar el gate. Registra como pendiente el reinicio de PostgreSQL si no se realiza.
+
+## Smoke V18 de CI
+
+El perfil ordinario de backend se ejecuta desde `backend` con `./mvnw -B -Pci-ordinary clean test`. Mantiene las cinco migraciones autónomas de Testcontainers y el negativo de arranque sin autorización. El perfil excluye por clase las 17 integraciones que requieren recursos de E. Para una corrida E autorizada, usa los selectores del [runbook E](F2-BD-01E-validation.md) sin activar `ci-ordinary`. La ruta de E conserva su aprobación y custodia por separado.
+
+### Política de delegación v18-ci-v1
+
+El responsable del repositorio debe aprobar de forma explícita esta política y registrar la referencia de esa decisión en la variable de repositorio `IDENTIPAT_CI_SMOKE_AUTHORITY`, con formato `v18-ci-v1/<referencia-aprobada>`. La variable identifica una delegación, no guarda credenciales. Sin ella, el job obligatorio falla antes de construir o aprovisionar el smoke. Retirar la variable revoca la delegación para nuevas ejecuciones.
+
+La delegación se limita a un destino nuevo por intento en un runner GitHub hospedado Linux. El script fija el socket Docker local, PostgreSQL 16 oficial, la red interna exclusiva del intento, nombres etiquetados, base sintética, roles separados y ningún puerto publicado al host. La propuesta de target se coteja con observaciones Docker y PostgreSQL por TLS y con la ausencia de la base. La de manifiesto requiere OID, historial, catálogo vacío y CONNECT cerrado, y se coteja con el fixture compartido. La de apertura verifica que el manifiesto se sembró, la base sigue cerrada y la identidad corresponde al recibo. El CLI D.4 comprueba cada aprobación y sus postcondiciones. Los digests se guardan por fase en custodia temporal separada y se verifican antes de usar los documentos.
+
+El CLI se carga con `PropertiesLauncher` desde el JAR de la imagen integrada exacta. El backend recibe únicamente acceso runtime, CA y documento de apertura. El smoke comprueba TLS del pool, `/legal-document`, SPA, assets, 404 de API, acceso ADMIN y contenido del contenedor. No invoca IA. La limpieza comprueba nombres, etiqueta e IDs del intento. Se conserva el código de salida y se informa la etapa de fallo y el estado del contenedor sin volcar logs o secretos.
+
+La modalidad de PR corre en un runner sin secretos del smoke ni credenciales Git persistidas. Mantiene los eventos y permisos existentes de publicación. El smoke es obligatorio y antecede a la publicación de la imagen integrada en push.
+
+### Ejecución local con autorización separada
+
+En Linux con Docker local, Bash, jq, OpenSSL, curl y PowerShell 7 disponibles, solicita autorización expresa para una sola corrida. El alcance consiste en una red Docker interna, contenedores efímeros etiquetados, custodia temporal, PostgreSQL 16 en 5432 interno y HTTP de la app en 8082 interno. Ambos puertos quedan dentro del scope y el script limpia solo sus propios recursos. La referencia de autorización local es distinta de la delegación de GitHub. Con alcance aprobado, desde la raíz:
+
+```bash
+docker pull docker.io/library/postgres:16
+docker build -t identipat-integrated:local .
+bash scripts/smoke-integrated-image.sh identipat-integrated:local --local 'v18-ci-v1/<referencia-aprobada>'
+```
+
+El operador confirma la operación antes de crear recursos y aprueba los digests de target, manifiesto y apertura en sus respectivas etapas. Ante un fallo, revisa la etapa indicada y la limpieza; no se reanuda un destino parcial ni se ejecuta la fase E a modo de diagnóstico. Las comprobaciones puras del script se ejecutan con `bash scripts/smoke-integrated-image.tests.sh`.

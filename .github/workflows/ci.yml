@@ -38,7 +38,15 @@ jobs:
 
       - name: Run backend tests
         working-directory: backend
-        run: ./mvnw clean test
+        run: ./mvnw -B -Pci-ordinary clean test
+
+      - name: Retain backend test evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-surefire
+          path: backend/target/surefire-reports/TEST-*.xml
+          if-no-files-found: error
 
       - name: Package backend
         working-directory: backend
@@ -168,11 +176,26 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Verify smoke delegation
+        shell: bash
+        env:
+          IDENTIPAT_CI_SMOKE_AUTHORITY: ${{ vars.IDENTIPAT_CI_SMOKE_AUTHORITY }}
+        run: |
+          source scripts/smoke-integrated-image.sh
+          require_smoke_authority hosted "$IDENTIPAT_CI_SMOKE_AUTHORITY"
 
       - name: Build integrated image
         run: docker build --tag "identipat-integrated:${GITHUB_SHA}" .
 
+      - name: Fetch official PostgreSQL 16 for smoke
+        run: docker pull docker.io/library/postgres:16
+
       - name: Smoke test integrated image
+        env:
+          IDENTIPAT_CI_SMOKE_AUTHORITY: ${{ vars.IDENTIPAT_CI_SMOKE_AUTHORITY }}
         run: bash scripts/smoke-integrated-image.sh "identipat-integrated:${GITHUB_SHA}"
 
       - name: Log in to GHCR

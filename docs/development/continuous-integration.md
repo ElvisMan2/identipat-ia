@@ -12,9 +12,10 @@ identificadas por SHA; en Pull Requests las construye y prueba sin publicarlas.
 ## Checks
 
 - **Backend CI** (`ubuntu-latest`, máximo 20 minutos): configura Temurin JDK 21, restaura el caché
-  Maven, ejecuta `./mvnw clean test` y `./mvnw clean package -DskipTests` desde `backend/`.
-  Los tests levantan PostgreSQL efímero con Testcontainers; no se configura un servicio PostgreSQL
-  manual. En ese flujo Flyway aplica las migraciones y Hibernate valida el esquema.
+  Maven, ejecuta `./mvnw -B -Pci-ordinary clean test` y empaqueta desde `backend/`.
+  Conserva los XML de Surefire. Las cinco pruebas de migración autónomas usan PostgreSQL
+  efímero con Testcontainers y Flyway. El perfil conserva el negativo de RuntimeGate y las pruebas
+  autosuficientes. La suite E con custodia se ejecuta por separado.
 - **Preprocessing CI** (`ubuntu-latest`, máximo 15 minutos): configura Python 3.12, restaura el
   caché de pip basado en `preprocessing-service/pyproject.toml`, instala
   `python -m pip install -e ".[dev]"`, ejecuta `python -m pytest` y
@@ -27,7 +28,8 @@ identificadas por SHA; en Pull Requests las construye y prueba sin publicarlas.
   tests ChromeHeadless y el build estático de producción. Verifica que exista `browser/index.html`
   y que no se genere un servidor SSR de runtime.
 - **Integrated image** (`ubuntu-latest`, máximo 30 minutos): después de los tres stacks, construye
-  el Dockerfile raíz, inicia PostgreSQL efímero y valida raíz, bundle, ruta cliente, 404 de API,
+  el Dockerfile raíz. El [smoke V18 y su política de delegación](../operations/F2-BD-01F-provisioning.md#smoke-v18-de-ci) usan D.4
+  sobre un destino sintético efímero y validan TLS, RuntimeGate, raíz, bundle, ruta cliente, 404 de API,
   protección ADMIN y ausencia de Node/Maven/Python en runtime. En `push` publica
   `ghcr.io/<owner>/<repo>:sha-<commit>` y reporta su digest.
 
@@ -41,7 +43,7 @@ En Windows, para el backend:
 
 ```powershell
 cd backend
-.\mvnw.cmd clean test
+.\mvnw.cmd -B -Pci-ordinary clean test
 .\mvnw.cmd clean package -DskipTests
 ```
 
@@ -65,8 +67,9 @@ npm test -- --watch=false --browsers=ChromeHeadlessNoGpu
 npm run build:prod
 cd ..
 docker build -t identipat-integrated:local .
-bash scripts/smoke-integrated-image.sh identipat-integrated:local
 ```
+
+Para el smoke local, sigue el [procedimiento de ejecución autorizada](../operations/F2-BD-01F-provisioning.md#smoke-v18-de-ci).
 
 ## Protección de ramas recomendada
 

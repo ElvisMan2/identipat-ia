@@ -101,7 +101,7 @@ Windows:
 
 ```powershell
 cd backend
-.\mvnw.cmd clean test
+.\mvnw.cmd -B -Pci-ordinary clean test
 .\mvnw.cmd clean package -DskipTests
 ```
 
@@ -109,17 +109,17 @@ Linux/macOS:
 
 ```bash
 cd backend
-./mvnw clean test
+./mvnw -B -Pci-ordinary clean test
 ./mvnw clean package -DskipTests
 ```
 
-Consulta [la guía de migraciones](docs/development/database-migrations.md) para crear una base nueva y evolucionar el esquema.
+El perfil ordinario incluye las migraciones autónomas de Testcontainers. La regresión especializada E requiere su propia autorización y se ejecuta por separado según su [runbook](docs/operations/F2-BD-01E-validation.md). Consulta [la guía de migraciones](docs/development/database-migrations.md) para crear una base nueva y evolucionar el esquema.
 
 ## Integración continua
 
 GitHub Actions valida automáticamente el backend (Java 21, Maven, Testcontainers y Flyway) y el
 servicio de preprocesamiento (Python 3.12, pytest, Ruff y construcción Docker) en Push y Pull
-Request hacia `develop` y `main`. El flujo no despliega ni publica imágenes. Consulta la
+Request hacia `develop` y `main`. En `push` publica las imágenes que pasan sus comprobaciones respectivas. El smoke de la imagen integrada requiere la delegación sintética V18. Consulta la
 [guía de integración continua](docs/development/continuous-integration.md).
 
 ## Configuración por ambiente
