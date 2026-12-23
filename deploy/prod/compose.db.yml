@@ -1,0 +1,79 @@
+name: identipat-prod-db
+
+services:
+  db:
+    image: ${POSTGRES_IMAGE:?Provide the approved PostgreSQL 16 image digest}
+    pull_policy: never
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: identipat_prod_control
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD_FILE: /run/pg-tls/control
+      POSTGRES_INITDB_ARGS: --auth=scram-sha-256
+      PGDATA: /var/lib/postgresql/data/pgdata
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        install -d -o postgres -g postgres -m 0700 /run/pg-tls
+        install -o postgres -g postgres -m 0600 /run/setup/control /run/pg-tls/control
+        install -o postgres -g postgres -m 0600 /run/setup/server.key /run/pg-tls/server.key
+        install -o postgres -g postgres -m 0644 /run/setup/server.crt /run/pg-tls/server.crt
+        exec docker-entrypoint.sh postgres -p 5432 -c ssl=on -c ssl_cert_file=/run/pg-tls/server.crt -c ssl_key_file=/run/pg-tls/server.key -c hba_file=/run/setup/pg_hba.conf
+    tmpfs:
+      - /run/pg-tls:mode=0700
+    volumes:
+      - type: volume
+        source: pgdata
+        target: /var/lib/postgresql/data
+      - type: bind
+        source: ${PG_CONTROL_PASSWORD_HOST_PATH:?Provide the private control password file}
+        target: /run/setup/control
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${PG_SERVER_KEY_HOST_PATH:?Provide the private PostgreSQL server key}
+        target: /run/setup/server.key
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${PG_SERVER_CERT_HOST_PATH:?Provide the PostgreSQL server certificate}
+        target: /run/setup/server.crt
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${PG_CLIENT_CA_HOST_PATH:?Provide the PostgreSQL client CA}
+        target: /run/setup/root.crt
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${PG_HBA_HOST_PATH:?Provide the reviewed pg_hba.conf}
+        target: /run/setup/pg_hba.conf
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5432 -U identipat_prod_control -d postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    mem_limit: ${PG_MEMORY_LIMIT:-2g}
+    cpus: ${PG_CPU_LIMIT:-1.0}
+    networks:
+      db:
+        aliases: [identipat-prod-db]
+        ipv4_address: ${PG_DB_IPV4:?Provide the approved static address within the dedicated DB subnet}
+
+volumes:
+  pgdata:
+    external: true
+    name: identipat-prod_pgdata
+
+networks:
+  db:
+    external: true
+    name: identipat-prod_db

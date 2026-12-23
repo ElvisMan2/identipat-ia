@@ -1,0 +1,12 @@
+# Add only after separate authorization for Vertex AI and worker activation.
+services:
+  app:
+    environment:
+      GOOGLE_APPLICATION_CREDENTIALS: /run/vertex/adc.json
+    volumes:
+      - type: bind
+        source: ${VERTEX_ADC_HOST_PATH:?Provide authorized backend-only ADC file}
+        target: /run/vertex/adc.json
+        read_only: true
+        bind:
+          create_host_path: false

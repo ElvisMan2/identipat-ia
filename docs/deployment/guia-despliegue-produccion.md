@@ -27,7 +27,7 @@
 ## 1. Prerrequisitos y criterio de autorización
 
 1. OTI aprueba la solicitud, ventana, entorno y plan de comunicación. Asignar responsable técnico de aplicación, DBA, infraestructura/proxy, seguridad/privacidad y validador funcional.
-2. Confirmar que el target y su archivo Compose estén versionados o aprobados fuera del repo y revisados. Los únicos Compose del repo son desarrollo raíz y QA (`deploy/qa/compose.yml`); **ninguno está autorizado como Compose de producción**.
+2. Confirmar que el target y su archivo Compose estén versionados o aprobados fuera del repo y revisados. La [configuración PROD V18](../../deploy/prod/README.md) está preparada para revisión estática, pero aún no autoriza su ejecución ni acredita despliegue. El Compose de desarrollo raíz y el de QA (`deploy/qa/compose.yml`) tampoco están autorizados para producción.
 3. Confirmar el espacio de disco/RAM/CPU real para PostgreSQL, Java y Python. La imagen Python necesita memoria/CPU y espacio para el modelo local `base`; los límites del Compose QA son únicamente valores iniciales de laboratorio.
 4. Definir conectividad saliente a GHCR y al repositorio del modelo si no se provisiona offline. El runtime de OpenAI requiere egress HTTPS permitido por política. La URL de Python debe ser privada entre Java y Python; no publicar 8090.
 5. Aprobar los nombres de las variables y cargar sus valores en mecanismo institucional de secretos. No guardar credenciales en Git, ticket, captura o log.

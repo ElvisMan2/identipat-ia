@@ -1,0 +1,7 @@
+# Install as /opt/identipat-ia/config/pg_hba.conf after review by the DBA.
+# This dedicated DB network has no published port. PostgreSQL still requires TLS.
+local   all   all                          scram-sha-256
+hostnossl all all 0.0.0.0/0                reject
+hostnossl all all ::/0                     reject
+hostssl all   all 0.0.0.0/0                scram-sha-256
+hostssl all   all ::/0                     scram-sha-256
