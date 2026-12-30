@@ -83,7 +83,7 @@ public class SecurityConfig {
                         .requestMatchers("/users/**").hasRole("ADMIN")
                         .requestMatchers("/", "/index.html", "/terminos-y-privacidad",
                                 "/*.js", "/*.css", "/*.ico", "/*.png", "/*.webp", "/*.svg",
-                                "/*.woff", "/*.woff2", "/*.ttf", "/*.html",
+                                "/*.woff", "/*.woff2", "/*.ttf", "/*.otf", "/*.OTF", "/*.html",
                                 "/assets/**", "/examples/**", "/favicon.ico").permitAll()
                         .anyRequest().authenticated())
                 .httpBasic(httpBasic -> httpBasic.disable())
